@@ -44,6 +44,9 @@ def executar(video: Path, pasta: Path) -> None:
         salvar_json(caminho, cortes)
         return _atualizar(cortes, indice)
 
+    def ao_trocar(indice):
+        return _atualizar(cortes, indice)
+
     with gr.Blocks() as demo:
         dropdown = gr.Dropdown(choices=_rotulos(cortes), value=0, label="Cortes")
         player = gr.Video(value=_video_inicial(cortes), label="Clipe")
@@ -51,6 +54,7 @@ def executar(video: Path, pasta: Path) -> None:
         botao_aprovar = gr.Button("Aprovar")
         botao_descartar = gr.Button("Descartar")
 
+        dropdown.change(ao_trocar, inputs=dropdown, outputs=[dropdown, player, info])
         botao_aprovar.click(aprovar, inputs=dropdown, outputs=[dropdown, player, info])
         botao_descartar.click(descartar, inputs=dropdown, outputs=[dropdown, player, info])
 
