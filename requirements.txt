@@ -1,0 +1,15 @@
+faster-whisper
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+ollama
+pydantic
+librosa
+numpy
+tensorflow
+tensorflow-hub
+setuptools<81
+gradio
+opencv-python
+Pillow
+pysubs2
+pytest
