@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
+import config
 from clipador.util import cli, salvar_json
 
 # Cada linha de `scores` do YAMNet avança 0,48 s e cobre 0,96 s (plano, Passo 7).
@@ -89,18 +90,27 @@ def executar(video: Path, pasta: Path) -> None:
     rms = librosa.feature.rms(y=y, hop_length=hop)[0]
     limite = float(rms.mean() + FATOR_GRITO * rms.std())
     acima = rms > limite
+    gritos = []
     i = 0
     while i < len(acima):
         if acima[i]:
             j = i
             while j < len(acima) and acima[j]:
                 j += 1
-            eventos.append({"inicio": round(i * hop / sr, 2),
-                            "fim": round(j * hop / sr, 2),
-                            "tipo": "GRITO"})
+            gritos.append({"inicio": round(i * hop / sr, 2),
+                           "fim": round(j * hop / sr, 2),
+                           "tipo": "GRITO"})
             i = j
         else:
             i += 1
+
+    # Passo 15: só para GRITO — une picos separados por menos de
+    # GRITO_UNIR_SEGUNDOS, descarta os menores que GRITO_DURACAO_MINIMA
+    # e só então aplica a união geral (abaixo).
+    gritos = _unir_eventos(gritos, gap=config.GRITO_UNIR_SEGUNDOS)
+    gritos = [g for g in gritos
+              if g["fim"] - g["inicio"] >= config.GRITO_DURACAO_MINIMA]
+    eventos.extend(gritos)
 
     eventos = _unir_eventos(eventos)
     eventos.sort(key=lambda e: e["inicio"])
