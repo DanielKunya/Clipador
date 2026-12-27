@@ -1,0 +1,130 @@
+"""Passo 34: segunda passada nos finalistas — a IA reavalia os melhores
+candidatos e grava `nota_final` (média de três notas) em `candidatos.json`.
+
+As três notas ficam em `nota_graca`, `nota_faz_sentido` e `nota_preparacao`.
+O campo `nota` original é preservado; `selecionar` usa `nota_final` quando
+ele existir."""
+
+from pathlib import Path
+
+import ollama
+from pydantic import BaseModel
+
+import config
+from clipador.util import cli, ler_json, salvar_json
+
+PROMPT = """Você avalia trechos de um vídeo já selecionados por outro sistema.
+Recebe as falas de um trecho com 30 segundos de contexto antes e depois, em linhas numeradas (L1, L2, ...).
+Dê três notas inteiras de 0 a 10:
+- graca: o quão engraçado é o trecho em si (o contexto só ajuda a entender);
+- faz_sentido: dá para entender e aproveitar o trecho sozinho, sem ver o resto do vídeo?
+- preparacao: o trecho tem preparação e desfecho completos (começo, meio e fim)?
+Responda somente com as três notas."""
+
+
+class Resposta(BaseModel):
+    graca: int
+    faz_sentido: int
+    preparacao: int
+
+
+def _melhores(candidatos: list[dict], top: int) -> list[int]:
+    """Índices dos `top` candidatos com maior `nota` (empates mantêm a ordem)."""
+    ordem = sorted(range(len(candidatos)),
+                   key=lambda i: candidatos[i]["nota"], reverse=True)
+    return ordem[:top]
+
+
+def _contexto(transcricao: dict, inicio: float, fim: float) -> str:
+    """Falas em janelas de CONTEXTO_REAVALIAR segundos antes e depois do trecho,
+    em linhas numeradas (`L1 texto`, ...). Segmentos que cruzam a borda da
+    janela entram; o começo nunca passa de 0 e o fim nunca da duração."""
+    contexto_inicio = max(0.0, inicio - config.CONTEXTO_REAVALIAR)
+    contexto_fim = min(transcricao["duracao"], fim + config.CONTEXTO_REAVALIAR)
+    itens = [
+        seg["texto"].strip()
+        for seg in transcricao["segmentos"]
+        if seg["fim"] > contexto_inicio and seg["inicio"] < contexto_fim
+    ]
+    return "\n".join(f"L{i} {texto}" for i, texto in enumerate(itens, start=1))
+
+
+def _nota_valida(resposta: Resposta) -> bool:
+    return all(0 <= nota <= 10
+               for nota in (resposta.graca, resposta.faz_sentido, resposta.preparacao))
+
+
+def _nota_final(resposta: Resposta) -> float:
+    """Média das três notas, com uma casa decimal."""
+    return round((resposta.graca + resposta.faz_sentido + resposta.preparacao) / 3, 1)
+
+
+def executar(video: Path, pasta: Path) -> None:
+    if not config.SEGUNDA_PASSADA:
+        print("Segunda passada desligada (SEGUNDA_PASSADA = False).")
+        return
+
+    transcricao = ler_json(pasta / "transcricao.json")
+    candidatos = ler_json(pasta / "candidatos.json")
+    melhores = _melhores(candidatos, config.TOP_REAVALIAR)
+
+    falhas = 0
+    for numero, indice in enumerate(melhores, start=1):
+        candidato = candidatos[indice]
+        contexto = _contexto(transcricao, candidato["inicio"], candidato["fim"])
+        if not contexto:
+            print(f"AVISO: candidato {indice + 1} sem fala no contexto; sem nota_final.")
+            falhas += 1
+            continue
+
+        resposta = None
+        for tentativa in range(3):
+            try:
+                r = ollama.chat(
+                    model=config.MODELO_IA,
+                    messages=[
+                        {"role": "system", "content": PROMPT},
+                        {"role": "user", "content": contexto},
+                    ],
+                    format=Resposta.model_json_schema(),
+                    think=False,
+                    options={"temperature": 0.2, "num_ctx": 8192},
+                )
+                candidata = Resposta.model_validate_json(r.message.content)
+                if not _nota_valida(candidata):
+                    raise ValueError(f"notas fora de 0-10: {candidata.model_dump()}")
+                resposta = candidata
+                break
+            except Exception as erro:
+                print(f"Candidato {indice + 1}: tentativa {tentativa + 1} falhou: {erro}")
+
+        if resposta is None:
+            print(f"AVISO: candidato {indice + 1} sem resposta válida; mantém só a `nota`.")
+            falhas += 1
+            continue
+
+        # Passo 34: grava as três notas e a média; preserva `nota` e `motivo`.
+        candidato["nota_graca"] = resposta.graca
+        candidato["nota_faz_sentido"] = resposta.faz_sentido
+        candidato["nota_preparacao"] = resposta.preparacao
+        candidato["nota_final"] = _nota_final(resposta)
+        print(f"Candidato {numero}/{len(melhores)} reavaliado: "
+              f"graça {resposta.graca}, sentido {resposta.faz_sentido}, "
+              f"preparação {resposta.preparacao} -> nota_final {candidato['nota_final']}")
+
+    salvar_json(pasta / "candidatos.json", candidatos)
+    print(f"Segunda passada concluída: {len(melhores)} candidatos, "
+          f"{falhas} sem nota_final.")
+
+    # Libera a placa (mesmo padrão do Passo 25).
+    try:
+        ollama.generate(model=config.MODELO_IA, keep_alive=0)
+    except Exception:
+        pass
+
+    if melhores and falhas == len(melhores):
+        raise SystemExit(f"todos os {falhas} candidatos falharam na segunda passada")
+
+
+if __name__ == "__main__":
+    cli(executar)

@@ -1,4 +1,4 @@
-"""Passos 5, 18, 23 e 31: escolhe os cortes (sem IA) e salva `cortes.json`."""
+"""Passos 5, 18, 23, 31 e 34: escolhe os cortes (sem IA) e salva `cortes.json`."""
 
 from pathlib import Path
 
@@ -57,6 +57,11 @@ def _extender_risada(fim: float, eventos: list[dict] | None, duracao: float) -> 
     return min(novo_fim, duracao)
 
 
+def _nota_efetiva(candidato: dict) -> float:
+    """Passo 34: usa `nota_final` quando a segunda passada gravou; senão a `nota`."""
+    return candidato.get("nota_final", candidato["nota"])
+
+
 def _sobreposicao(a: dict, b: dict) -> float:
     return max(0.0, min(a["fim"], b["fim"]) - max(a["inicio"], b["inicio"]))
 
@@ -80,11 +85,12 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
     # 1. Nota mínima. Passo 18: trabalha com cópias, não altera a lista recebida.
     # Passo 23: o bônus de RISADA entra no filtro e na ordenação; o campo
     # `nota` salvo continua o da IA (o bônus fica em `_bonus`, interno).
+    # Passo 34: a nota efetiva é `nota_final` quando existir, senão `nota`.
     filtrados = []
     for c in candidatos:
         copia = dict(c)
         copia["_bonus"] = _bonus_risada(c, eventos)
-        if copia["nota"] + copia["_bonus"] >= config.NOTA_MINIMA:
+        if _nota_efetiva(copia) + copia["_bonus"] >= config.NOTA_MINIMA:
             filtrados.append(copia)
 
     # 2 e 3. Folga e ajuste às bordas de fala.
@@ -114,8 +120,11 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
 
     filtrados = [c for c in filtrados if c["inicio"] is not None]
 
-    # 4. Ordena pela nota efetiva (nota da IA + bônus de risada), da maior para a menor.
-    filtrados.sort(key=lambda c: c["nota"] + c["_bonus"], reverse=True)
+    # 4. Ordena pela nota efetiva (nota_final/nota da IA + bônus de risada),
+    # da maior para a menor. Passo 34: em empate, desempata pela `nota` da
+    # primeira passada — a segunda passada pode dar nota_final igual a todos.
+    filtrados.sort(key=lambda c: (_nota_efetiva(c) + c["_bonus"], c["nota"]),
+                   reverse=True)
 
     # 5. Aceita só se a sobreposição com todos os já aceitos for <= 0.5 do menor.
     aceitos = []

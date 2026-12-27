@@ -14,6 +14,10 @@ CORTE_MAXIMO = 75
 # Passo 32: nomes dos amigos, do jogo, gírias etc. para guiar a transcrição.
 # Vazio desliga; se preenchido, vira `initial_prompt` do faster-whisper.
 VOCABULARIO = ""
+# Passo 34: segunda passada nos finalistas (etapa `reavaliar`).
+SEGUNDA_PASSADA = True
+TOP_REAVALIAR = 30          # quantos melhores candidatos reavaliar
+CONTEXTO_REAVALIAR = 30.0   # segundos de contexto antes e depois de cada trecho
 BONUS_RISADA = 1.0
 GRITO_DURACAO_MINIMA = 0.4
 GRITO_UNIR_SEGUNDOS = 0.2

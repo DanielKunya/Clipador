@@ -18,8 +18,8 @@ from clipador.util import (
     salvar_json,
 )
 
-ETAPAS = ["audio", "transcrever", "eventos", "notas", "selecionar", "cortar",
-          "textos", "miniatura"]
+ETAPAS = ["audio", "transcrever", "eventos", "notas", "reavaliar", "selecionar",
+          "cortar", "textos", "miniatura"]
 # Passo 16: arquivo de cache de cada etapa; `--refazer` apaga antes de refazer.
 CACHES = {
     "audio": "audio.wav",

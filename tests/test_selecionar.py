@@ -1,5 +1,5 @@
-"""Testes dos Passos 5, 18, 23 e 31: folga, repetição, nota baixa, limites,
-bônus de risada, cortes em pausas e cauda depois da RISADA."""
+"""Testes dos Passos 5, 18, 23, 31 e 34: folga, repetição, nota baixa, limites,
+bônus de risada, cortes em pausas, cauda depois da RISADA e nota_final."""
 
 import config
 from clipador.selecionar import _extender_risada, _pausa_mais_proxima, selecionar
@@ -210,3 +210,59 @@ def test_extender_risada_sozinha():
     assert _extender_risada(50.0, risada_antes, 1000.0) == 50.0
     risada = [{"inicio": 49.0, "fim": 52.0, "tipo": "RISADA"}]
     assert _extender_risada(50.0, risada, 1000.0) == 53.0
+
+
+# --- Passo 34: nota_final da segunda passada ---
+
+def test_nota_final_baixa_remove_o_candidato():
+    # nota 9 mas nota_final 4 (abaixo do mínimo 6): removido.
+    candidatos = [{"inicio": 100.0, "fim": 110.0, "nota": 9, "motivo": "reprovado",
+                   "nota_final": 4.0}]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert cortes == []
+
+
+def test_nota_final_alta_passa_com_nota_baixa():
+    # nota 3 (abaixo do mínimo) mas nota_final 8: passa. O campo `nota`
+    # salvo continua o da primeira passada.
+    candidatos = [{"inicio": 100.0, "fim": 110.0, "nota": 3, "motivo": "recuperado",
+                   "nota_final": 8.0}]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert len(cortes) == 1
+    assert cortes[0]["nota"] == 3
+
+
+def test_nota_final_ordena_a_escolha():
+    # Dois candidatos sobrepostos: nota 9 sem nota_final vs nota_final 9.5.
+    # O da nota efetiva maior é aceito primeiro.
+    candidatos = [
+        {"inicio": 100.0, "fim": 110.0, "nota": 9, "motivo": "sem reavaliar"},
+        {"inicio": 102.0, "fim": 112.0, "nota": 7, "motivo": "reavaliado",
+         "nota_final": 9.5},
+    ]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert len(cortes) == 1
+    assert cortes[0]["motivo"] == "reavaliado"
+    # O `nota` salvo é o da primeira passada, não a nota_final.
+    assert cortes[0]["nota"] == 7
+
+
+def test_sem_nota_final_usa_a_nota_normal():
+    candidatos = [{"inicio": 300.0, "fim": 315.0, "nota": 8, "motivo": "sem reavaliar"}]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert len(cortes) == 1
+
+
+def test_empate_de_nota_final_desempata_pela_nota():
+    # Segunda passada dá nota_final igual aos dois candidatos: vence quem tem
+    # `nota` maior na primeira passada; o outro cai por sobreposição.
+    candidatos = [
+        {"inicio": 100.0, "fim": 110.0, "nota": 8, "motivo": "primeira menor",
+         "nota_final": 7.0},
+        {"inicio": 102.0, "fim": 112.0, "nota": 10, "motivo": "primeira maior",
+         "nota_final": 7.0},
+    ]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert len(cortes) == 1
+    assert cortes[0]["motivo"] == "primeira maior"
+    assert cortes[0]["nota"] == 10
