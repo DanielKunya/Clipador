@@ -1,0 +1,85 @@
+"""Teste do Passo 30: linhas numeradas (L1, L2, ...) em notas.py, a IA devolve
+linha_inicio/linha_fim e o Python converte para segundos; candidatos.json não
+muda de formato."""
+
+from clipador.notas import (
+    Trecho,
+    _converter_linhas,
+    _linhas_do_bloco,
+    _validar,
+)
+
+
+def _transcricao():
+    return {
+        "duracao": 30.0,
+        "segmentos": [
+            {"inicio": 0.0, "fim": 5.0, "texto": "oi gente"},
+            {"inicio": 5.0, "fim": 10.0, "texto": "tudo bem?"},
+            {"inicio": 20.0, "fim": 25.0, "texto": "caiu de novo"},
+        ],
+    }
+
+
+def _eventos():
+    return [
+        {"inicio": 10.0, "fim": 11.0, "tipo": "RISADA"},
+        {"inicio": 25.0, "fim": 26.0, "tipo": "GRITO"},
+    ]
+
+
+def test_linhas_sao_numeradas_na_ordem_de_tempo():
+    linhas, times = _linhas_do_bloco(_transcricao(), _eventos(), 0.0, 30.0)
+    assert linhas == [
+        "L1 oi gente",
+        "L2 tudo bem?",
+        "L3 *RISADA*",
+        "L4 caiu de novo",
+        "L5 *GRITO*",
+    ]
+    # times[i] é o (inicio, fim) da linha L{i+1}.
+    assert times == [(0.0, 5.0), (5.0, 10.0), (10.0, 11.0),
+                     (20.0, 25.0), (25.0, 26.0)]
+
+
+def test_linhas_respeitam_limites_do_bloco():
+    linhas, times = _linhas_do_bloco(_transcricao(), _eventos(), 0.0, 12.0)
+    assert [linha.split()[0] for linha in linhas] == ["L1", "L2", "L3"]
+    assert len(times) == 3
+
+
+def test_converter_linhas_usa_os_segundos_das_linhas():
+    _, times = _linhas_do_bloco(_transcricao(), _eventos(), 0.0, 30.0)
+    trecho = Trecho(linha_inicio=2, linha_fim=4, nota=8, motivo="zoeira")
+    # L2 começa em 5.0s; L4 termina em 25.0s.
+    assert _converter_linhas(trecho, times) == (5.0, 25.0)
+
+
+def test_converter_linhas_descarta_fora_do_intervalo():
+    _, times = _linhas_do_bloco(_transcricao(), _eventos(), 0.0, 30.0)
+    # Linha 0 e linha 6 não existem (só L1..L5).
+    assert _converter_linhas(Trecho(linha_inicio=0, linha_fim=3, nota=8,
+                                    motivo="a"), times) is None
+    assert _converter_linhas(Trecho(linha_inicio=3, linha_fim=6, nota=8,
+                                    motivo="a"), times) is None
+    # Ordem trocada também é descartada.
+    assert _converter_linhas(Trecho(linha_inicio=4, linha_fim=2, nota=8,
+                                    motivo="a"), times) is None
+
+
+def test_validar_rejeita_tempo_fora_da_duracao_e_nota_invalida():
+    assert _validar(10.0, 20.0, 8, 0.0, 30.0) is True
+    assert _validar(20.0, 10.0, 8, 0.0, 30.0) is False   # fim <= inicio
+    assert _validar(-1.0, 20.0, 8, 0.0, 30.0) is False   # antes do bloco
+    assert _validar(10.0, 40.0, 8, 0.0, 30.0) is False   # depois do bloco
+    assert _validar(10.0, 12.0, 8, 0.0, 30.0) is False   # curto demais
+    assert _validar(10.0, 60.0, 8, 0.0, 30.0) is False   # longo demais
+    assert _validar(10.0, 20.0, 11, 0.0, 30.0) is False  # nota inválida
+
+
+def test_trecho_tem_campos_de_linha():
+    campos = Trecho.model_fields
+    assert "linha_inicio" in campos
+    assert "linha_fim" in campos
+    assert campos["linha_inicio"].annotation is int
+    assert campos["linha_fim"].annotation is int

@@ -1,4 +1,8 @@
-"""Passos 4 e 19: a IA dá notas para os trechos e salva `candidatos.json`."""
+"""Passos 4, 19 e 30: a IA dá notas para os trechos e salva `candidatos.json`.
+
+Passo 30: as linhas do bloco são numeradas (`L1 texto`, `L2 *RISADA*`) e a IA
+devolve `linha_inicio`/`linha_fim` (inteiros); o Python converte para segundos.
+O formato de `candidatos.json` NÃO muda."""
 
 from pathlib import Path
 
@@ -8,17 +12,19 @@ from pydantic import BaseModel
 import config
 from clipador.util import cli, ler_json, salvar_json
 
-PROMPT = """Você seleciona momentos engraçados de um vídeo. Cada linha tem [inicio-fim] em segundos.
+PROMPT = """Você seleciona momentos engraçados de um vídeo. Cada linha começa com o seu número: L1, L2, L3, ...
 Procure: reações exageradas, quedas e erros inesperados, zoeira entre pessoas, respostas absurdas, *RISADA* e *GRITO*.
-Cada trecho deve incluir a preparação e o desfecho e durar entre 10 e 60 segundos.
-Use somente tempos que aparecem nas linhas.
+Cada trecho deve incluir a preparação e o desfecho e durar entre 10 e 60 segundos (conte as linhas entre o começo e o fim).
+Responda com linha_inicio e linha_fim: os números inteiros das linhas L<n> que marcam o começo e o fim do trecho.
+Use somente linhas que existem no bloco; o sistema converte as linhas em segundos.
 Nota: 0-3 sem graça, 4-5 fraco, 6-7 bom, 8-10 muito engraçado.
 Se nada for engraçado, devolva a lista vazia. O motivo deve ter no máximo 15 palavras."""
 
 
 class Trecho(BaseModel):
-    inicio: float
-    fim: float
+    # Passo 30: a IA escolhe linhas numeradas (L1, L2, ...), não segundos.
+    linha_inicio: int
+    linha_fim: int
     nota: int
     motivo: str
 
@@ -40,28 +46,52 @@ def _montar_blocos(duracao: float) -> list[tuple[float, float]]:
     return blocos
 
 
-def _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim) -> list[str]:
-    """Linhas `[inicio-fim] texto` e `*EVENTO*` intercaladas por ordem de tempo."""
+def _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim):
+    """Passo 30: linhas do bloco numeradas por ordem de tempo: `L1 texto`,
+    `L2 *RISADA*`, ... Retorna `(linhas, times)`: `linhas` é a lista de strings
+    numeradas enviada à IA; `times[i]` é o par `(inicio, fim)` em segundos da
+    linha `L{i+1}`."""
     itens = []
     for seg in transcricao["segmentos"]:
         if seg["inicio"] >= bloco_inicio and seg["inicio"] < bloco_fim:
-            itens.append((seg["inicio"], f"[{seg['inicio']:.1f}-{seg['fim']:.1f}] {seg['texto'].strip()}"))
+            itens.append((seg["inicio"], seg["fim"], seg["texto"].strip()))
     for ev in eventos:
         if ev["inicio"] >= bloco_inicio and ev["inicio"] < bloco_fim:
-            itens.append((ev["inicio"], f"[{ev['inicio']:.1f}-{ev['fim']:.1f}] *{ev['tipo']}*"))
-    itens.sort(key=lambda par: par[0])
-    return [texto for _, texto in itens]
+            itens.append((ev["inicio"], ev["fim"], f"*{ev['tipo']}*"))
+    itens.sort(key=lambda item: item[0])
+    linhas, times = [], []
+    for numero, (inicio, fim, texto) in enumerate(itens, start=1):
+        linhas.append(f"L{numero} {texto}")
+        times.append((inicio, fim))
+    return linhas, times
 
 
-def _validar(trecho: Trecho, bloco_inicio: float, bloco_fim: float) -> bool:
-    duracao = trecho.fim - trecho.inicio
-    if trecho.fim <= trecho.inicio:
+def _converter_linhas(trecho: Trecho, times: list[tuple[float, float]]):
+    """Passo 30: converte `linha_inicio`/`linha_fim` (inteiros, base 1) para os
+    segundos reais das linhas. Devolve `None` se o número estiver fora do
+    intervalo ou se a ordem estiver trocada — esses trechos são descartados."""
+    total = len(times)
+    if not 1 <= trecho.linha_inicio <= total:
+        return None
+    if not 1 <= trecho.linha_fim <= total:
+        return None
+    if trecho.linha_inicio > trecho.linha_fim:
+        return None
+    inicio = times[trecho.linha_inicio - 1][0]
+    fim = times[trecho.linha_fim - 1][1]
+    return inicio, fim
+
+
+def _validar(inicio: float, fim: float, nota: int,
+             bloco_inicio: float, bloco_fim: float) -> bool:
+    duracao = fim - inicio
+    if fim <= inicio:
         return False
-    if trecho.inicio < bloco_inicio or trecho.fim > bloco_fim:
+    if inicio < bloco_inicio or fim > bloco_fim:
         return False
     if duracao < 5 or duracao > 90:
         return False
-    if trecho.nota < 0 or trecho.nota > 10:
+    if nota < 0 or nota > 10:
         return False
     return True
 
@@ -127,7 +157,7 @@ def executar(video: Path, pasta: Path) -> None:
     candidatos = []
     blocos_falhados = 0
     for bloco_inicio, bloco_fim in _montar_blocos(transcricao["duracao"]):
-        linhas = _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim)
+        linhas, times = _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim)
         if not linhas:
             continue  # bloco sem fala
         bloco = "\n".join(linhas)
@@ -157,10 +187,21 @@ def executar(video: Path, pasta: Path) -> None:
             continue
 
         for trecho in resposta.trechos:
-            if _validar(trecho, bloco_inicio, bloco_fim):
-                candidatos.append(trecho.model_dump())
+            # Passo 30: converte as linhas escolhidas para segundos; descarta
+            # números fora do intervalo.
+            convertido = _converter_linhas(trecho, times)
+            if convertido is None:
+                print(f"Trecho inválido descartado (linha fora do intervalo): "
+                      f"{trecho.model_dump()}")
+                continue
+            inicio, fim = convertido
+            if _validar(inicio, fim, trecho.nota, bloco_inicio, bloco_fim):
+                # Passo 30: o formato de candidatos.json NÃO muda.
+                candidatos.append({"inicio": inicio, "fim": fim,
+                                   "nota": trecho.nota, "motivo": trecho.motivo})
             else:
-                print(f"Trecho inválido descartado: {trecho.model_dump()}")
+                print(f"Trecho inválido descartado: {trecho.model_dump()} "
+                      f"(convertido para {inicio:.1f}-{fim:.1f})")
 
     salvar_json(pasta / "candidatos.json", candidatos)
     print(f"Candidatos salvos: {pasta / 'candidatos.json'} ({len(candidatos)})")
