@@ -1,10 +1,11 @@
-"""Passos 11, 19 e 27: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
+"""Passos 11, 19, 27 e 36: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
 
 import subprocess
 from pathlib import Path
 
 import pysubs2
 
+import config
 from clipador.util import cli, ler_json
 
 FILTRO_VERTICAL = (
@@ -29,14 +30,39 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 PALAVRAS_POR_LINHA = 4
 
+# Passo 36: a palavra falada fica em amarelo e as demais em branco. Cores no
+# formato ASS &HBBGGRR& (amarelo = B0 G255 R255).
+COR_AMARELO = "{\\c&H00FFFF&}"
+COR_BRANCO = "{\\c&H00FFFFFF&}"
+
 
 def _ms(segundos: float) -> int:
     """Segundos em milissegundos inteiros (formato que o pysubs2 espera)."""
     return int(round(segundos * 1000))
 
 
+def _agrupar(palavras: list) -> list[list]:
+    """Passo 36: agrupa palavras para a legenda. Novo grupo quando a pausa
+    entre uma palavra e a seguinte passa de `config.PAUSA_LEGENDA` segundos ou
+    quando o grupo já juntou `PALAVRAS_POR_LINHA` palavras."""
+    grupos = []
+    grupo = []
+    for palavra in palavras:
+        if grupo and (palavra[0] - grupo[-1][1] > config.PAUSA_LEGENDA
+                      or len(grupo) >= PALAVRAS_POR_LINHA):
+            grupos.append(grupo)
+            grupo = []
+        grupo.append(palavra)
+    if grupo:
+        grupos.append(grupo)
+    return grupos
+
+
 def _criar_ass(transcricao: dict, corte: dict, pasta: Path) -> Path:
-    """ASS com grupos de 4 palavras, tempos relativizados ao inicio do corte."""
+    """Passo 36: ASS com destaque palavra a palavra — um evento por palavra,
+    com a palavra falada em amarelo e as demais em branco. Grupos de no máximo
+    PALAVRAS_POR_LINHA palavras, quebrando na pausa maior que PAUSA_LEGENDA.
+    Tempos relativizados ao inicio do corte."""
     palavras = []
     for seg in transcricao["segmentos"]:
         for p in seg.get("palavras", []):
@@ -53,12 +79,21 @@ def _criar_ass(transcricao: dict, corte: dict, pasta: Path) -> Path:
                               alignment=2, marginv=350)
     subs.styles["Padrao"] = estilo
 
-    for i in range(0, len(palavras), PALAVRAS_POR_LINHA):
-        grupo = palavras[i:i + PALAVRAS_POR_LINHA]
-        inicio = _ms(grupo[0][0])
-        fim = _ms(grupo[-1][1])
-        texto = " ".join(p[2] for p in grupo).replace("\n", "\\N")
-        subs.append(pysubs2.SSAEvent(start=inicio, end=fim, style="Padrao", text=texto))
+    for grupo in _agrupar(palavras):
+        for j, atual in enumerate(grupo):
+            # A palavra atual fica amarela do seu inicio até a próxima começar
+            # (ou até o seu próprio fim, na última palavra do grupo).
+            inicio = _ms(atual[0])
+            fim = _ms(grupo[j + 1][0] if j + 1 < len(grupo) else atual[1])
+            partes = []
+            for k, p in enumerate(grupo):
+                if k == j:
+                    partes.append(COR_AMARELO + p[2] + COR_BRANCO)
+                else:
+                    partes.append(p[2])
+            texto = " ".join(partes).replace("\n", "\\N")
+            subs.append(pysubs2.SSAEvent(start=inicio, end=fim, style="Padrao",
+                                         text=texto))
 
     caminho = pasta / "legenda.ass"
     subs.save(str(caminho), format_="ass")

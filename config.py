@@ -14,6 +14,9 @@ CORTE_MAXIMO = 75
 # Passo 32: nomes dos amigos, do jogo, gírias etc. para guiar a transcrição.
 # Vazio desliga; se preenchido, vira `initial_prompt` do faster-whisper.
 VOCABULARIO = ""
+# Passo 36: pausa entre palavras (em segundos) que começa um novo grupo de
+# legenda; cada grupo também tem no máximo PALAVRAS_POR_LINHA palavras.
+PAUSA_LEGENDA = 0.8
 # Passo 34: segunda passada nos finalistas (etapa `reavaliar`).
 SEGUNDA_PASSADA = True
 TOP_REAVALIAR = 30          # quantos melhores candidatos reavaliar

@@ -1,6 +1,7 @@
-"""Passos 8, 19, 20, 24 e 29: tela de revisão completa dos cortes com Gradio.
+"""Passos 8, 19, 20, 24, 29 e 36: tela de revisão completa dos cortes com Gradio.
 Salva status e tempos em cortes.json na hora."""
 
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,48 @@ from clipador.util import cli, ler_json, salvar_json
 # Passo 29: motivos registrados no `motivo_descarte` ao descartar.
 MOTIVOS_DESCARTE = ["sem graça", "começa tarde", "termina cedo",
                     "longo demais", "repetido", "outro"]
+
+# Passo 36: linha de fala no formato "[1.5s -> 3.0s] texto".
+LINHA_FALA = re.compile(r"^\[(\d+(?:\.\d+)?)s\s*->\s*(\d+(?:\.\d+)?)s\]\s?(.*)$")
+
+
+def _segmentos_do_corte(corte: dict, transcricao: dict) -> list[dict]:
+    """Passo 36: segmentos que o trecho cobre, na ordem da transcrição. Usado
+    pelas falas exibidas e pela correção de texto."""
+    return [seg for seg in transcricao.get("segmentos", [])
+            if seg["fim"] > corte["inicio"] and seg["inicio"] < corte["fim"]]
+
+
+def _parsear_linha(linha: str):
+    """Passo 36: lê uma linha "[1.5s -> 3.0s] texto" e devolve
+    (inicio, fim, texto) ou None se não estiver no formato."""
+    m = LINHA_FALA.match(linha.strip())
+    if not m:
+        return None
+    return float(m.group(1)), float(m.group(2)), m.group(3)
+
+
+def _redistribuir_palavras(seg: dict) -> None:
+    """Passo 36: recria as palavras do segmento a partir do texto corrigido,
+    distribuindo o tempo do segmento proporcionalmente ao tamanho de cada
+    palavra (com o espaço depois dela). Assim o destaque palavra a palavra das
+    legendas continua funcionando depois da correção."""
+    palavras = seg["texto"].strip().split()
+    if not palavras:
+        seg["palavras"] = []
+        return
+    duracao = max(0.0, seg["fim"] - seg["inicio"])
+    pesos = [len(p) + 1 for p in palavras]
+    total = sum(pesos)
+    atual = seg["inicio"]
+    novas = []
+    for p, peso in zip(palavras, pesos):
+        fim = min(atual + duracao * peso / total, seg["fim"])
+        novas.append({"inicio": round(atual, 2), "fim": round(fim, 2),
+                      "palavra": " " + p})
+        atual = fim
+    novas[-1]["fim"] = seg["fim"]
+    seg["palavras"] = novas
 
 
 def _rotulos(cortes: list[dict]) -> list[tuple[str, int]]:
@@ -29,12 +72,10 @@ def _info(corte: dict) -> str:
 
 
 def _falas(corte: dict, transcricao: dict) -> str:
-    """Passo 20: falas do trecho com os tempos (segundos do vídeo)."""
-    linhas = []
-    for seg in transcricao.get("segmentos", []):
-        if seg["fim"] <= corte["inicio"] or seg["inicio"] >= corte["fim"]:
-            continue
-        linhas.append(f"[{seg['inicio']:.1f}s -> {seg['fim']:.1f}s] {seg['texto'].strip()}")
+    """Passo 20: falas do trecho com os tempos (segundos do vídeo). Passo 36:
+    o texto pode ser corrigido aqui e salvo com "Salvar texto"."""
+    linhas = [f"[{seg['inicio']:.1f}s -> {seg['fim']:.1f}s] {seg['texto'].strip()}"
+              for seg in _segmentos_do_corte(corte, transcricao)]
     return "\n".join(linhas) if linhas else "(sem falas no trecho)"
 
 
@@ -169,6 +210,42 @@ def executar(video: Path, pasta: Path) -> None:
                 f"{novo['inicio']:.2f}s até {novo['fim']:.2f}s.")
         return _estados(cortes, indice, transcricao, pasta)
 
+    def salvar_texto(indice, texto_editado):
+        """Passo 36: permite corrigir o texto das falas na tela de revisão
+        antes de gerar as legendas. Cada linha "[Xs -> Ys] texto" volta para o
+        segmento correspondente em transcricao.json; se o texto mudou, as
+        palavras do segmento são recriadas com o tempo distribuído
+        proporcionalmente ao tamanho."""
+        indice = int(indice)
+        corte = cortes[indice]
+        segmentos = _segmentos_do_corte(corte, transcricao)
+        if not segmentos:
+            gr.Warning("Sem falas neste trecho para corrigir.")
+            return _estados(cortes, indice, transcricao, pasta)
+        linhas = [l for l in texto_editado.splitlines() if l.strip()]
+        if len(linhas) != len(segmentos):
+            gr.Warning(f"Esperava {len(segmentos)} linha(s) de fala "
+                       f"(uma por segmento), recebi {len(linhas)}.")
+            return _estados(cortes, indice, transcricao, pasta)
+        alterados = 0
+        for seg, linha in zip(segmentos, linhas):
+            parse = _parsear_linha(linha)
+            if parse is None:
+                gr.Warning(f"Linha fora do formato [Xs -> Ys] texto: {linha!r}")
+                return _estados(cortes, indice, transcricao, pasta)
+            novo_texto = parse[2]
+            if novo_texto != seg["texto"].strip():
+                seg["texto"] = novo_texto
+                _redistribuir_palavras(seg)
+                alterados += 1
+        if alterados:
+            salvar_json(caminho_transcricao, transcricao)
+            gr.Info(f"Texto corrigido em {alterados} segmento(s). "
+                    f"Legendas usam o texto novo.")
+        else:
+            gr.Info("Nenhuma alteração no texto.")
+        return _estados(cortes, indice, transcricao, pasta)
+
     def gerar_legendas():
         """Passo 20: chama o módulo existente de legendas. Passo 24: avisa o resultado."""
         from clipador import legendas
@@ -198,7 +275,8 @@ def executar(video: Path, pasta: Path) -> None:
             with gr.Column():
                 info = gr.Textbox(value=_info(cortes[0]), label="Nota e motivo")
                 falas = gr.Textbox(value=_falas(cortes[0], transcricao),
-                                   label="Falas do trecho", lines=8)
+                                   label="Falas do trecho (edite e clique em Salvar texto)",
+                                   lines=8)
                 with gr.Row():
                     campo_inicio = gr.Number(value=cortes[0]["inicio"], label="Início",
                                              precision=2)
@@ -219,6 +297,7 @@ def executar(video: Path, pasta: Path) -> None:
             botao_descartar = gr.Button("Descartar")
             botao_refazer = gr.Button("Refazer clipe")
             botao_manual = gr.Button("Adicionar corte manual")
+            botao_salvar_texto = gr.Button("Salvar texto")
             botao_legendas = gr.Button("Gerar legendas")
             botao_compilado = gr.Button("Gerar compilado")
 
@@ -231,6 +310,8 @@ def executar(video: Path, pasta: Path) -> None:
         botao_manual.click(adicionar_manual,
                            inputs=[lista, campo_manual_inicio, campo_manual_fim,
                                    campo_manual_motivo], outputs=saidas)
+        # Passo 36: corrige o texto das falas antes de gerar as legendas.
+        botao_salvar_texto.click(salvar_texto, inputs=[lista, falas], outputs=saidas)
         botao_legendas.click(gerar_legendas, inputs=None, outputs=None)
         botao_compilado.click(gerar_compilado, inputs=None, outputs=None)
 
