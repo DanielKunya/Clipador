@@ -7,10 +7,46 @@ from pathlib import Path
 
 
 def pasta_do_video(video: Path) -> Path:
-    """Cria e devolve `saida/<video.stem>/`."""
-    pasta = Path("saida") / video.stem
-    pasta.mkdir(parents=True, exist_ok=True)
-    return pasta
+    """Passo 28: devolve `saida/<video.stem>/` garantindo que a pasta é deste
+    vídeo exato. Em `origem.json` ficam caminho absoluto, tamanho e data de
+    modificação (sem hash do vídeo inteiro, que é lento). Se a pasta base já
+    pertence a outro vídeo, usa `saida/<nome>_2`, `_3` etc. e reutiliza a que
+    tiver a mesma origem. Saídas antigas sem `origem.json` são adotadas."""
+    base = Path("saida") / video.stem
+    if not video.exists():
+        # Sem arquivo dá para conferir a origem; mantém o comportamento antigo.
+        pasta = base
+        pasta.mkdir(parents=True, exist_ok=True)
+        return pasta
+    video = video.resolve()
+    info = video.stat()
+    origem_atual = {
+        "caminho": str(video),
+        "tamanho": info.st_size,
+        "modificado": info.st_mtime,
+    }
+    numero = 1
+    while True:
+        pasta = base if numero == 1 else base.with_name(f"{base.name}_{numero}")
+        caminho_origem = pasta / "origem.json"
+        if caminho_origem.exists():
+            try:
+                antiga = ler_json(caminho_origem)
+            except (OSError, ValueError):
+                antiga = None
+            if (isinstance(antiga, dict)
+                    and antiga.get("tamanho") == origem_atual["tamanho"]
+                    and antiga.get("modificado") == origem_atual["modificado"]):
+                # Mesma origem: reutiliza esta pasta.
+                pasta.mkdir(parents=True, exist_ok=True)
+                return pasta
+            # Origem diferente (ou JSON corrompido): tenta a próxima.
+        else:
+            # Sem origem.json: saída antiga ou pasta nova — adota e cria o arquivo.
+            pasta.mkdir(parents=True, exist_ok=True)
+            salvar_json(caminho_origem, origem_atual)
+            return pasta
+        numero += 1
 
 
 def ler_json(caminho: Path):
