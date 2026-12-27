@@ -1,4 +1,4 @@
-"""Passo 5: escolhe os cortes (sem IA) e salva `cortes.json`."""
+"""Passos 5 e 18: escolhe os cortes (sem IA) e salva `cortes.json`."""
 
 from pathlib import Path
 
@@ -31,8 +31,8 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float) -> lis
     """Lógica pura de seleção, testável sem vídeo."""
     segmentos = transcricao["segmentos"]
 
-    # 1. Nota mínima.
-    filtrados = [c for c in candidatos if c["nota"] >= config.NOTA_MINIMA]
+    # 1. Nota mínima. Passo 18: trabalha com cópias, não altera a lista recebida.
+    filtrados = [dict(c) for c in candidatos if c["nota"] >= config.NOTA_MINIMA]
 
     # 2 e 3. Folga e ajuste às bordas de fala.
     for corte in filtrados:
@@ -40,6 +40,12 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float) -> lis
         corte["fim"] = min(duracao, corte["fim"] + config.FOLGA_DEPOIS)
         corte["inicio"] = _ajustar_borda(corte["inicio"], segmentos, "inicio")
         corte["fim"] = _ajustar_borda(corte["fim"], segmentos, "fim")
+        # Passo 18: garante 0 <= inicio < fim <= duracao; se passar de
+        # CORTE_MAXIMO, encurta pelo início (preserva o desfecho).
+        corte["inicio"] = max(0.0, min(corte["inicio"], duracao))
+        corte["fim"] = max(0.0, min(corte["fim"], duracao))
+        if corte["fim"] - corte["inicio"] > config.CORTE_MAXIMO:
+            corte["inicio"] = corte["fim"] - config.CORTE_MAXIMO
         if corte["fim"] <= corte["inicio"]:
             corte["inicio"] = None  # marca para remoção
 
