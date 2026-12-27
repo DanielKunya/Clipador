@@ -1,19 +1,50 @@
-"""Passos 8, 19, 20, 24, 29 e 36: tela de revisão completa dos cortes com Gradio.
-Salva status e tempos em cortes.json na hora."""
+"""Passos 8, 19, 20, 24, 29, 36 e 37: tela de revisão completa dos cortes com
+Gradio. Salva status e tempos em cortes.json na hora."""
 
 import re
 import subprocess
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 import gradio as gr
 
 from clipador.cortar import cortar_um
-from clipador.util import cli, ler_json, salvar_json
+from clipador.util import cli, duracao, ler_json, salvar_json
 
 # Passo 29: motivos registrados no `motivo_descarte` ao descartar.
 MOTIVOS_DESCARTE = ["sem graça", "começa tarde", "termina cedo",
                     "longo demais", "repetido", "outro"]
+
+# Passo 37: segundos de contexto antes e depois no botão
+# "Assistir 10s antes e depois".
+CONTEXTO_PREVIEW = 10.0
+
+# Passo 37: JS instalado no carregamento da página para os atalhos de teclado
+# A (aprovar) e D (descartar). Clica nos botões escondidos
+# #atalho-aprovar / #atalho-descartar, que disparam os mesmos handlers dos
+# botões visíveis. Ignora teclas digitadas em campos de texto.
+ATALHOS_JS = """
+() => {
+  if (window.__clipadorAtalhos) return;
+  window.__clipadorAtalhos = true;
+  document.addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const alvo = ev.target;
+    const tag = alvo ? alvo.tagName : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT"
+        || (alvo && alvo.isContentEditable)) return;
+    const chave = (ev.key || "").toLowerCase();
+    if (chave === "a") {
+      const b = document.getElementById("atalho-aprovar");
+      if (b) b.click();
+    } else if (chave === "d") {
+      const b = document.getElementById("atalho-descartar");
+      if (b) b.click();
+    }
+  });
+}
+"""
 
 # Passo 36: linha de fala no formato "[1.5s -> 3.0s] texto".
 LINHA_FALA = re.compile(r"^\[(\d+(?:\.\d+)?)s\s*->\s*(\d+(?:\.\d+)?)s\]\s?(.*)$")
@@ -58,13 +89,32 @@ def _redistribuir_palavras(seg: dict) -> None:
     seg["palavras"] = novas
 
 
-def _rotulos(cortes: list[dict]) -> list[tuple[str, int]]:
-    """Passo 20: `id - título - duração - status`, com o índice como valor."""
+def _rotulos(cortes: list[dict], indices: list[int]) -> list[tuple[str, int]]:
+    """Passo 20: `id - título - duração - status`, com o índice real do corte
+    como valor. Passo 37: `indices` diz quais cortes aparecem (filtro/ordem)."""
     return [
-        (f"{c['id']} - {c.get('titulo') or '(sem título)'}"
-         f" - {c['fim'] - c['inicio']:.1f}s - {c['status']}", i)
-        for i, c in enumerate(cortes)
+        (f"{cortes[i]['id']} - {cortes[i].get('titulo') or '(sem título)'}"
+         f" - {cortes[i]['fim'] - cortes[i]['inicio']:.1f}s - {cortes[i]['status']}", i)
+        for i in indices
     ]
+
+
+def _indices_visiveis(cortes: list[dict], status, nota_minima, ordenar) -> list[int]:
+    """Passo 37: filtra por status ("todos" mostra tudo) e nota mínima, e
+    ordena pela nota (maior primeiro) quando pedido. Devolve os índices reais
+    em `cortes`."""
+    indices = [i for i, c in enumerate(cortes)
+               if (status in (None, "todos") or c.get("status") == status)
+               and (c.get("nota") or 0) >= (nota_minima or 0)]
+    if ordenar:
+        indices.sort(key=lambda i: cortes[i].get("nota") or 0, reverse=True)
+    return indices
+
+
+def _contador(cortes: list[dict]) -> str:
+    """Passo 37: contador de pendentes para exibir na tela."""
+    pendentes = sum(1 for c in cortes if c.get("status") == "pendente")
+    return f"{pendentes} pendente(s) de {len(cortes)} corte(s)"
 
 
 def _info(corte: dict) -> str:
@@ -109,25 +159,43 @@ def _corte_manual(proximo_id: int, inicio: float, fim: float, motivo: str) -> di
     }
 
 
-def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path):
-    """Passo 20: devolve o estado da tela para o corte `indice`."""
+def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
+             indices: list[int]):
+    """Passos 20 e 37: devolve o estado da tela para o corte `indice` (índice
+    real em `cortes`), incluindo o contador de pendentes. `indices` são os
+    cortes visíveis no filtro; se o corte atual sair do filtro, o estado vai
+    para o primeiro visível."""
     indice = int(indice)
+    if not indices:
+        return (
+            gr.Dropdown(choices=[], value=None, label="Cortes"),
+            None, None, "(nenhum corte com esse filtro)", "(sem falas no trecho)",
+            0, 0, _contador(cortes),
+        )
+    if indice not in indices:
+        indice = indices[0]
     corte = cortes[indice]
     return (
-        gr.Dropdown(choices=_rotulos(cortes), value=indice, label="Cortes"),
+        gr.Dropdown(choices=_rotulos(cortes, indices), value=indice, label="Cortes"),
         _miniatura(corte, pasta),
         _video(corte),
         _info(corte),
         _falas(corte, transcricao),
         corte["inicio"],
         corte["fim"],
+        _contador(cortes),
     )
 
 
-def _proximo_pendente(cortes: list[dict], indice: int) -> int:
-    """Passo 20: próximo corte pendente depois de `indice` (volta ao começo se acabar)."""
-    for volta in range(1, len(cortes) + 1):
-        i = (indice + volta) % len(cortes)
+def _proximo_pendente(cortes: list[dict], indice: int,
+                      indices: list[int]) -> int:
+    """Passo 20: próximo corte pendente depois de `indice` (volta ao começo se
+    acabar). Passo 37: considera só os cortes visíveis no filtro."""
+    if indice not in indices:
+        return indice
+    pos = indices.index(indice)
+    for volta in range(1, len(indices) + 1):
+        i = indices[(pos + volta) % len(indices)]
         if cortes[i]["status"] == "pendente":
             return i
     return indice
@@ -144,8 +212,28 @@ def executar(video: Path, pasta: Path) -> None:
     transcricao = (ler_json(caminho_transcricao)
                    if caminho_transcricao.exists() else {"segmentos": []})
 
+    # Passo 37: valores correntes dos filtros da tela. `filtrar` atualiza este
+    # dicionário a cada mudança de filtro; os demais handlers leem daqui (via
+    # `_visiveis`) para saber quais cortes estão visíveis ao avaliá-los.
+    filtros_correntes = {"status": "todos", "nota": 0, "ordenar": False}
+
+    def _visiveis() -> list[int]:
+        """Passo 37: índices dos cortes visíveis conforme os filtros da tela
+        (status, nota mínima e ordenação por nota)."""
+        return _indices_visiveis(cortes, filtros_correntes["status"],
+                                 filtros_correntes["nota"],
+                                 filtros_correntes["ordenar"])
+
     def ao_trocar(indice):
-        return _estados(cortes, indice, transcricao, pasta)
+        return _estados(cortes, indice, transcricao, pasta, _visiveis())
+
+    def filtrar(status, nota_minima, ordenar):
+        """Passo 37: aplica o filtro de status/nota e a ordenação, mostrando o
+        primeiro corte visível."""
+        filtros_correntes.update(status=status, nota=nota_minima, ordenar=ordenar)
+        indices = _visiveis()
+        return _estados(cortes, indices[0] if indices else 0,
+                        transcricao, pasta, indices)
 
     def _avaliar(indice, status: str, motivo_descarte=None):
         corte = cortes[int(indice)]
@@ -156,8 +244,10 @@ def executar(video: Path, pasta: Path) -> None:
             corte["motivo_descarte"] = motivo_descarte
         salvar_json(caminho, cortes)
         # Passo 20: depois de avaliar, vai ao próximo pendente.
-        proximo = _proximo_pendente(cortes, int(indice))
-        return _estados(cortes, proximo, transcricao, pasta)
+        # Passo 37: o próximo pendente é procurado entre os visíveis no filtro.
+        indices = _visiveis()
+        proximo = _proximo_pendente(cortes, int(indice), indices)
+        return _estados(cortes, proximo, transcricao, pasta, indices)
 
     def aprovar(indice):
         return _avaliar(indice, "aprovado")
@@ -175,17 +265,17 @@ def executar(video: Path, pasta: Path) -> None:
             fim = float(fim)
         except (TypeError, ValueError):
             gr.Warning("Manual: informe Início e Fim como números.")
-            return _estados(cortes, indice, transcricao, pasta)
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
         if not 0 <= inicio < fim:
             gr.Warning(f"Manual: tempos inválidos "
                        f"(início={inicio}, fim={fim}; precisa 0 <= Início < Fim).")
-            return _estados(cortes, indice, transcricao, pasta)
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
         proximo_id = max((c["id"] for c in cortes), default=0) + 1
         cortes.append(_corte_manual(proximo_id, inicio, fim, motivo or "(manual)"))
         salvar_json(caminho, cortes)
         gr.Info(f"Corte manual {proximo_id} adicionado: "
                 f"{inicio:.2f}s até {fim:.2f}s.")
-        return _estados(cortes, len(cortes) - 1, transcricao, pasta)
+        return _estados(cortes, len(cortes) - 1, transcricao, pasta, _visiveis())
 
     def refazer(indice, inicio, fim):
         """Passo 20: aplica Início/Fim, refaz o clipe com cortar_um e atualiza a tela.
@@ -201,14 +291,14 @@ def executar(video: Path, pasta: Path) -> None:
             cortar_um(video, pasta, novo)
         except (TypeError, ValueError, subprocess.CalledProcessError) as erro:
             gr.Warning(f"Clipe não gerado: {erro}")
-            return _estados(cortes, indice, transcricao, pasta)
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
         if (novo["inicio"] != corte["inicio"] or novo["fim"] != corte["fim"]):
             corte["ajustado_manualmente"] = True
         corte.update(novo)
         salvar_json(caminho, cortes)
         gr.Info(f"Clipe do corte {corte['id']} gerado: "
                 f"{novo['inicio']:.2f}s até {novo['fim']:.2f}s.")
-        return _estados(cortes, indice, transcricao, pasta)
+        return _estados(cortes, indice, transcricao, pasta, _visiveis())
 
     def salvar_texto(indice, texto_editado):
         """Passo 36: permite corrigir o texto das falas na tela de revisão
@@ -221,18 +311,18 @@ def executar(video: Path, pasta: Path) -> None:
         segmentos = _segmentos_do_corte(corte, transcricao)
         if not segmentos:
             gr.Warning("Sem falas neste trecho para corrigir.")
-            return _estados(cortes, indice, transcricao, pasta)
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
         linhas = [l for l in texto_editado.splitlines() if l.strip()]
         if len(linhas) != len(segmentos):
             gr.Warning(f"Esperava {len(segmentos)} linha(s) de fala "
                        f"(uma por segmento), recebi {len(linhas)}.")
-            return _estados(cortes, indice, transcricao, pasta)
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
         alterados = 0
         for seg, linha in zip(segmentos, linhas):
             parse = _parsear_linha(linha)
             if parse is None:
                 gr.Warning(f"Linha fora do formato [Xs -> Ys] texto: {linha!r}")
-                return _estados(cortes, indice, transcricao, pasta)
+                return _estados(cortes, indice, transcricao, pasta, _visiveis())
             novo_texto = parse[2]
             if novo_texto != seg["texto"].strip():
                 seg["texto"] = novo_texto
@@ -244,7 +334,32 @@ def executar(video: Path, pasta: Path) -> None:
                     f"Legendas usam o texto novo.")
         else:
             gr.Info("Nenhuma alteração no texto.")
-        return _estados(cortes, indice, transcricao, pasta)
+        return _estados(cortes, indice, transcricao, pasta, _visiveis())
+
+    def assistir(indice):
+        """Passo 37: assistir o trecho com CONTEXTO_PREVIEW segundos de vídeo
+        antes e depois. Corta uma prévia temporária com ffmpeg (reencode rápido,
+        não toca em cortes.json nem nos clipes originais) e mostra no player de
+        prévia."""
+        corte = cortes[int(indice)]
+        inicio = max(0.0, corte["inicio"] - CONTEXTO_PREVIEW)
+        try:
+            dur = duracao(video)
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            dur = corte["fim"] + CONTEXTO_PREVIEW
+        fim = min(dur, corte["fim"] + CONTEXTO_PREVIEW)
+        caminho = Path(tempfile.gettempdir()) / f"clipador_preview_{corte['id']:03d}.mp4"
+        cmd = ["ffmpeg", "-y", "-ss", f"{inicio:.2f}", "-i", str(video),
+               "-t", f"{fim - inicio:.2f}",
+               "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
+               str(caminho)]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True)
+        except (subprocess.CalledProcessError, OSError) as erro:
+            gr.Warning(f"Prévia não gerada: {erro}")
+            return gr.update()
+        gr.Info(f"Prévia com contexto: {inicio:.1f}s até {fim:.1f}s.")
+        return str(caminho)
 
     def gerar_legendas():
         """Passo 20: chama o módulo existente de legendas. Passo 24: avisa o resultado."""
@@ -266,12 +381,31 @@ def executar(video: Path, pasta: Path) -> None:
             return
         gr.Info("Compilado gerado.")
 
+    # Passo 37: estado inicial dos filtros (todos os cortes visíveis, sem
+    # filtro de nota, sem ordenação).
+    indices_iniciais = _indices_visiveis(cortes, "todos", 0, False)
+
     with gr.Blocks() as demo:
+        # Passo 37: filtro por status e nota + ordenação por nota + contador
+        # de pendentes.
+        with gr.Row():
+            filtro_status = gr.Dropdown(
+                choices=["todos", "pendente", "aprovado", "descartado"],
+                value="todos", label="Filtrar por status")
+            filtro_nota = gr.Number(value=0, label="Nota mínima", precision=0)
+            ordenar_nota = gr.Checkbox(value=False, label="Ordenar por nota")
+            contador = gr.Markdown(value=_contador(cortes))
         with gr.Row():
             with gr.Column():
-                lista = gr.Dropdown(choices=_rotulos(cortes), value=0, label="Cortes")
+                lista = gr.Dropdown(
+                    choices=_rotulos(cortes, indices_iniciais),
+                    value=indices_iniciais[0] if indices_iniciais else None,
+                    label="Cortes")
                 miniatura = gr.Image(value=_miniatura(cortes[0], pasta), label="Miniatura")
                 player = gr.Video(value=_video(cortes[0]), label="Clipe")
+                # Passo 37: prévia com 10s de contexto antes e depois do trecho.
+                player_preview = gr.Video(value=None,
+                                          label="Prévia (10s antes e depois)")
             with gr.Column():
                 info = gr.Textbox(value=_info(cortes[0]), label="Nota e motivo")
                 falas = gr.Textbox(value=_falas(cortes[0], transcricao),
@@ -300,8 +434,17 @@ def executar(video: Path, pasta: Path) -> None:
             botao_salvar_texto = gr.Button("Salvar texto")
             botao_legendas = gr.Button("Gerar legendas")
             botao_compilado = gr.Button("Gerar compilado")
+            # Passo 37: assistir o trecho com 10s de contexto antes e depois.
+            botao_preview = gr.Button("Assistir 10s antes e depois")
+            # Passo 37: botões escondidos acionados pelos atalhos A e D do
+            # teclado (o JS em demo.load abaixo clica neles).
+            botao_aprovar_tecla = gr.Button("A", visible=False,
+                                            elem_id="atalho-aprovar")
+            botao_descartar_tecla = gr.Button("D", visible=False,
+                                              elem_id="atalho-descartar")
 
-        saidas = [lista, miniatura, player, info, falas, campo_inicio, campo_fim]
+        saidas = [lista, miniatura, player, info, falas, campo_inicio, campo_fim,
+                  contador]
 
         lista.change(ao_trocar, inputs=lista, outputs=saidas)
         botao_aprovar.click(aprovar, inputs=lista, outputs=saidas)
@@ -314,6 +457,18 @@ def executar(video: Path, pasta: Path) -> None:
         botao_salvar_texto.click(salvar_texto, inputs=[lista, falas], outputs=saidas)
         botao_legendas.click(gerar_legendas, inputs=None, outputs=None)
         botao_compilado.click(gerar_compilado, inputs=None, outputs=None)
+        # Passo 37: filtro por status/nota e ordenação por nota.
+        filtros = [filtro_status, filtro_nota, ordenar_nota]
+        for componente in filtros:
+            componente.change(filtrar, inputs=filtros, outputs=saidas)
+        # Passo 37: prévia com 10s de contexto antes e depois do trecho.
+        botao_preview.click(assistir, inputs=lista, outputs=player_preview)
+        # Passo 37: atalhos A (aprovar) e D (descartar) do teclado, pelos
+        # botões escondidos com o mesmo handler dos botões visíveis.
+        botao_aprovar_tecla.click(aprovar, inputs=lista, outputs=saidas)
+        botao_descartar_tecla.click(descartar, inputs=[lista, motivo_descarte],
+                                    outputs=saidas)
+        demo.load(None, js=ATALHOS_JS)
 
     demo.launch()  # sem share=True
 

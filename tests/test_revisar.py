@@ -1,12 +1,16 @@
-"""Passo 36: correção do texto das falas na tela de revisão."""
+"""Passos 36 e 37: correção do texto das falas e revisão rápida."""
 
 import pytest
 
 pytest.importorskip("gradio")
 
 from clipador.revisar import (  # noqa: E402
+    _contador,
+    _indices_visiveis,
     _parsear_linha,
+    _proximo_pendente,
     _redistribuir_palavras,
+    _rotulos,
     _segmentos_do_corte,
 )
 
@@ -42,3 +46,74 @@ def test_redistribuir_palavras_sem_texto_limpa_a_lista():
     seg = {"inicio": 0.0, "fim": 2.0, "texto": "   ", "palavras": [{"x": 1}]}
     _redistribuir_palavras(seg)
     assert seg["palavras"] == []
+
+
+# Passo 37: revisão rápida (filtros, ordenação, contador e rótulos).
+
+CORTES = [
+    {"id": 1, "inicio": 0.0, "fim": 10.0, "nota": 8, "status": "pendente",
+     "titulo": "A"},
+    {"id": 2, "inicio": 10.0, "fim": 20.0, "nota": 5, "status": "aprovado",
+     "titulo": "B"},
+    {"id": 3, "inicio": 20.0, "fim": 30.0, "nota": 9, "status": "descartado",
+     "titulo": None},
+]
+
+
+def test_indices_visiveis_todos_mostra_tudo():
+    assert _indices_visiveis(CORTES, "todos", 0, False) == [0, 1, 2]
+
+
+def test_indices_visiveis_filtra_por_status():
+    assert _indices_visiveis(CORTES, "pendente", 0, False) == [0]
+    assert _indices_visiveis(CORTES, "aprovado", 0, False) == [1]
+
+
+def test_indices_visiveis_filtra_por_nota_minima():
+    assert _indices_visiveis(CORTES, "todos", 6, False) == [0, 2]
+    assert _indices_visiveis(CORTES, "todos", 10, False) == []
+
+
+def test_indices_visiveis_ordena_por_nota_maior_primeiro():
+    assert _indices_visiveis(CORTES, "todos", 0, True) == [2, 0, 1]
+
+
+def test_indices_visiveis_combina_status_nota_e_ordem():
+    # Só aprovados com nota >= 5: índice 1 (nota 5).
+    assert _indices_visiveis(CORTES, "aprovado", 5, False) == [1]
+    # Descartados com nota >= 9: índice 2 (nota 9).
+    assert _indices_visiveis(CORTES, "descartado", 9, False) == [2]
+
+
+def test_contador_conta_somente_pendentes():
+    assert _contador(CORTES) == "1 pendente(s) de 3 corte(s)"
+
+
+def test_rotulos_usam_indices_passados():
+    rotulos = _rotulos(CORTES, [2, 0])
+    assert [r[1] for r in rotulos] == [2, 0]
+    # O rótulo do corte 3 (sem título) mostra "(sem título)".
+    assert "(sem título)" in rotulos[0][0]
+    # O rótulo inclui id, duração e status.
+    assert "10.0s" in rotulos[1][0]
+    assert "pendente" in rotulos[1][0]
+
+
+def test_proximo_pendente_volta_ao_comeco():
+    # Todos pendentes: depois do último volta ao primeiro.
+    cortes = [dict(c, status="pendente") for c in CORTES]
+    assert _proximo_pendente(cortes, 2, [0, 1, 2]) == 0
+
+
+def test_proximo_pendente_ignora_fora_do_filtro():
+    # índice 1 fora dos visíveis [0, 2] -> devolve ele mesmo.
+    assert _proximo_pendente(CORTES, 1, [0, 2]) == 1
+
+
+def test_proximo_pendente_pula_nao_pendentes():
+    # índice 0 pendente; o 1 é aprovado; o 2 é pendente -> vai ao 2.
+    cortes = [dict(c) for c in CORTES]
+    cortes[0]["status"] = "pendente"
+    cortes[1]["status"] = "aprovado"
+    cortes[2]["status"] = "pendente"
+    assert _proximo_pendente(cortes, 0, [0, 1, 2]) == 2
