@@ -17,6 +17,17 @@ python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 ```
 
+Para fixar as versões exatas que funcionam na sua máquina, crie uma cópia
+travada — rode dentro da `.venv` ativada:
+
+```powershell
+.\.venv\Scripts\activate
+python -m pip freeze > requirements-travado.txt
+```
+
+Depois é só instalar em qualquer máquina com
+`pip install -r requirements-travado.txt`.
+
 ## Uso
 
 Um vídeo:

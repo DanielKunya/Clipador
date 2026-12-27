@@ -1,4 +1,5 @@
 faster-whisper
+huggingface-hub>=1.16,<2.0
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*
 ollama
