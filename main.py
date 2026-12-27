@@ -1,7 +1,8 @@
-"""Passos 6, 9, 10, 13 e 16: roda as etapas de um vídeo (ou de uma pasta inteira)
+"""Passos 6, 9, 10, 13, 16 e 17: roda as etapas de um vídeo (ou de uma pasta inteira)
 e retoma de onde parou usando `progresso.json`."""
 
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,31 @@ def _herdar_status(pasta: Path) -> None:
     salvar_json(pasta / "cortes.json", novos)
 
 
+def _rodar_etapa(etapa: str, video: Path) -> None:
+    """Passo 17: roda a etapa capturando stderr com utf-8; se falhar, mostra no
+    terminal e grava em `saida/log.txt` o nome da etapa e as últimas 30 linhas
+    do erro (vale para pasta inteira e para vídeo único)."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    try:
+        subprocess.run(
+            [sys.executable, "-m", f"clipador.{etapa}", str(video)],
+            check=True,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    except subprocess.CalledProcessError as erro:
+        ultimas = (erro.stderr or "").splitlines()[-30:]
+        texto = "\n".join(ultimas)
+        print(f"ERRO na etapa {etapa} de {video.name}:")
+        if texto:
+            print(texto)
+        logging.error("etapa %s falhou em %s:\n%s", etapa, video, texto)
+        raise
+
+
 def processar_video(video: Path, refazer: str | None = None) -> None:
     pasta = pasta_do_video(video)
     progresso = ler_progresso(pasta)
@@ -72,7 +98,7 @@ def processar_video(video: Path, refazer: str | None = None) -> None:
         if etapa == "selecionar" and (pasta / "cortes.json").exists():
             # Passo 16: guarda os cortes antigos para herdar aprovações.
             shutil.copy2(pasta / "cortes.json", pasta / "cortes_anterior.json")
-        subprocess.run([sys.executable, "-m", f"clipador.{etapa}", str(video)], check=True)
+        _rodar_etapa(etapa, video)
         if etapa == "selecionar" and (pasta / "cortes_anterior.json").exists():
             _herdar_status(pasta)
         marcar_progresso(pasta, etapa)
@@ -103,11 +129,13 @@ def main() -> None:
         sys.exit(1)
 
     # Passo 13: logging em saida/log.txt para não perder erros.
+    # Passo 17: utf-8 para os acentos dos erros ficarem legíveis.
     Path("saida").mkdir(exist_ok=True)
     logging.basicConfig(
         filename="saida/log.txt",
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
+        encoding="utf-8",
     )
 
     if alvo.is_dir():
