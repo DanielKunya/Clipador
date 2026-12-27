@@ -1,4 +1,4 @@
-"""Passos 11 e 19: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
+"""Passos 11, 19 e 27: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
 
 import subprocess
 from pathlib import Path
@@ -83,6 +83,10 @@ def executar(video: Path, pasta: Path) -> None:
 
         _criar_ass(transcricao, corte, pasta)
         destino = pasta_verticais / f"corte_{corte['id']:03d}.mp4"
+        # Passo 27: renderiza em .tmp.mp4; só troca para o nome final quando o
+        # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
+        # Ctrl+C não deixa .mp4 final pela metade.
+        tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", str(arquivo.resolve()),
@@ -90,11 +94,14 @@ def executar(video: Path, pasta: Path) -> None:
                 "-map", "[v]", "-map", "0:a",
                 "-c:v", "h264_nvenc", "-cq", "23", "-pix_fmt", "yuv420p",
                 "-c:a", "copy",
-                str(destino.resolve()),
+                str(tmp.resolve()),
             ],
             check=True,
             cwd=pasta,  # filtro usa só "legenda.ass"
         )
+        if tmp.stat().st_size == 0:
+            raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+        tmp.replace(destino)
         print(f"Vertical do corte {corte['id']}: {destino}")
 
 

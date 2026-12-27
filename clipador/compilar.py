@@ -1,4 +1,4 @@
-"""Passos 12 e 19: junta os cortes aprovados em compilado.mp4."""
+"""Passos 12, 19 e 27: junta os cortes aprovados em compilado.mp4."""
 
 import subprocess
 from pathlib import Path
@@ -34,16 +34,23 @@ def executar(video: Path, pasta: Path) -> None:
     for corte in aprovados:
         origem = Path(corte["arquivo"])
         destino = pasta_unificados / f"parte_{corte['id']:03d}.mp4"
+        # Passo 27: renderiza em .tmp.mp4; só troca para o nome final quando o
+        # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
+        # Ctrl+C não deixa .mp4 final pela metade.
+        tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", str(origem),
                 "-vf", FILTRO_UNICO,
                 "-c:v", "h264_nvenc", "-cq", "23", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-ar", "48000", "-ac", "2",
-                str(destino),
+                str(tmp),
             ],
             check=True,
         )
+        if tmp.stat().st_size == 0:
+            raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+        tmp.replace(destino)
         nomes.append(destino.name)
         print(f"Unificado: {destino}")
 
@@ -54,11 +61,16 @@ def executar(video: Path, pasta: Path) -> None:
             arq.write(f"file '{nome}'\n")
 
     compilado = pasta / "compilado.mp4"
+    # Passo 27: igual acima — .tmp.mp4 até o FFmpeg terminar sem erro.
+    tmp = compilado.with_name(compilado.stem + ".tmp" + compilado.suffix)
     subprocess.run(
         ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
-         "-c", "copy", str(compilado)],
+         "-c", "copy", str(tmp)],
         check=True,
     )
+    if tmp.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+    tmp.replace(compilado)
     print(f"Compilado: {compilado}")
 
 

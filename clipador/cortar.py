@@ -1,4 +1,4 @@
-"""Passos 6 e 20: corta os clipes com ffmpeg (h264_nvenc + loudnorm) e salva `arquivo` em cortes.json."""
+"""Passos 6, 20 e 27: corta os clipes com ffmpeg (h264_nvenc + loudnorm) e salva `arquivo` em cortes.json."""
 
 import subprocess
 from pathlib import Path
@@ -21,6 +21,10 @@ def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
     pasta_clipes.mkdir(parents=True, exist_ok=True)
     nome = f"corte_{corte['id']:03d}.mp4"
     destino = pasta_clipes / nome
+    # Passo 27: renderiza em .tmp.mp4; só troca para o nome final quando o
+    # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
+    # Ctrl+C não deixa .mp4 final pela metade.
+    tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
     subprocess.run(
         [
             "ffmpeg", "-y",
@@ -31,10 +35,13 @@ def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
             "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23", "-pix_fmt", "yuv420p",
             "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
-            str(destino),
+            str(tmp),
         ],
         check=True,
     )
+    if tmp.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+    tmp.replace(destino)
     corte["arquivo"] = str(destino)
     print(f"Corte {corte['id']} pronto: {destino}")
 
