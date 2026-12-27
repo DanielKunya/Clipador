@@ -43,6 +43,38 @@ def duracao(video: Path) -> float:
     return float(resultado.stdout.strip())
 
 
+def ler_progresso(pasta: Path) -> dict:
+    """Passo 16: lê `progresso.json`; status de etapa ausente = pendente."""
+    caminho = pasta / "progresso.json"
+    if caminho.exists():
+        try:
+            return ler_json(caminho)
+        except (OSError, ValueError):
+            return {}
+    return {}
+
+
+def marcar_progresso(pasta: Path, etapa: str) -> None:
+    """Passo 16: grava a etapa como concluída em `progresso.json`."""
+    progresso = ler_progresso(pasta)
+    progresso[etapa] = "concluido"
+    salvar_json(pasta / "progresso.json", progresso)
+
+
+def limpar_progresso(pasta: Path, etapas: list[str]) -> None:
+    """Passo 16: apaga o status de várias etapas (voltam a ficar pendentes)."""
+    caminho = pasta / "progresso.json"
+    if not caminho.exists():
+        return
+    progresso = ler_progresso(pasta)
+    mudou = False
+    for etapa in etapas:
+        if progresso.pop(etapa, None) is not None:
+            mudou = True
+    if mudou:
+        salvar_json(caminho, progresso)
+
+
 def cli(executar) -> None:
     """Lê sys.argv[1], confere se o arquivo existe e chama executar(video, pasta)."""
     if len(sys.argv) < 2:

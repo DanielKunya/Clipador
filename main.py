@@ -1,34 +1,103 @@
-"""Passos 6, 9, 10 e 13: roda as etapas de um vídeo (ou de uma pasta inteira)."""
+"""Passos 6, 9, 10, 13 e 16: roda as etapas de um vídeo (ou de uma pasta inteira)
+e retoma de onde parou usando `progresso.json`."""
 
 import logging
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from clipador.util import pasta_do_video
+from clipador.util import (
+    ler_json,
+    ler_progresso,
+    limpar_progresso,
+    marcar_progresso,
+    pasta_do_video,
+    salvar_json,
+)
 
 ETAPAS = ["audio", "transcrever", "eventos", "notas", "selecionar", "cortar",
           "textos", "miniatura"]
+# Passo 16: arquivo de cache de cada etapa; `--refazer` apaga antes de refazer.
+CACHES = {
+    "audio": "audio.wav",
+    "transcrever": "transcricao.json",
+    "eventos": "eventos.json",
+}
 EXTENSOES = {".mp4", ".mkv", ".mov"}
 
 
-def processar_video(video: Path) -> None:
+def _herdar_status(pasta: Path) -> None:
+    """Passo 16: corte novo que se sobrepõe em mais de 50% a um corte antigo
+    aprovado ou descartado herda o `status` do antigo (de `cortes_anterior.json`)."""
+    anteriores = ler_json(pasta / "cortes_anterior.json")
+    novos = ler_json(pasta / "cortes.json")
+    for novo in novos:
+        duracao_novo = novo["fim"] - novo["inicio"]
+        if duracao_novo <= 0:
+            continue
+        for velho in anteriores:
+            if velho["status"] not in ("aprovado", "descartado"):
+                continue
+            sobre = max(0.0, min(novo["fim"], velho["fim"])
+                        - max(novo["inicio"], velho["inicio"]))
+            if sobre / duracao_novo > 0.5:
+                novo["status"] = velho["status"]
+                break
+    salvar_json(pasta / "cortes.json", novos)
+
+
+def processar_video(video: Path, refazer: str | None = None) -> None:
     pasta = pasta_do_video(video)
-    for etapa in ETAPAS:
-        # Se cortes.json já existir, pula selecionar para não apagar aprovações.
-        if etapa == "selecionar" and (pasta / "cortes.json").exists():
-            print(f"pulo {etapa} (cortes.json já existe)")
+    progresso = ler_progresso(pasta)
+
+    inicio = 0
+    if refazer is not None:
+        # Passo 16: refaz esta etapa e TODAS as seguintes.
+        pendentes = ETAPAS[ETAPAS.index(refazer):]
+        for etapa in pendentes:
+            cache = CACHES.get(etapa)
+            if cache and (pasta / cache).exists():
+                (pasta / cache).unlink()
+        limpar_progresso(pasta, pendentes)
+        for etapa in pendentes:
+            progresso.pop(etapa, None)
+        inicio = ETAPAS.index(refazer)
+
+    for etapa in ETAPAS[inicio:]:
+        if progresso.get(etapa) == "concluido":
+            print(f"pulo {etapa} (progresso.json marca como concluido)")
             continue
         print(f"=== {etapa} ===")
+        if etapa == "selecionar" and (pasta / "cortes.json").exists():
+            # Passo 16: guarda os cortes antigos para herdar aprovações.
+            shutil.copy2(pasta / "cortes.json", pasta / "cortes_anterior.json")
         subprocess.run([sys.executable, "-m", f"clipador.{etapa}", str(video)], check=True)
+        if etapa == "selecionar" and (pasta / "cortes_anterior.json").exists():
+            _herdar_status(pasta)
+        marcar_progresso(pasta, etapa)
+        progresso[etapa] = "concluido"
+
     (pasta / "concluido.txt").write_text("ok", encoding="utf-8")
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        print("Uso: python main.py <video ou pasta>")
+    args = sys.argv[1:]
+    refazer = None
+    if "--refazer" in args:
+        pos = args.index("--refazer")
+        if pos + 1 >= len(args):
+            print("Uso: --refazer exige o nome de uma etapa")
+            sys.exit(1)
+        refazer = args[pos + 1]
+        args = args[:pos] + args[pos + 2:]
+    if not args:
+        print("Uso: python main.py <video ou pasta> [--refazer ETAPA]")
         sys.exit(1)
-    alvo = Path(sys.argv[1])
+    if refazer is not None and refazer not in ETAPAS:
+        print(f"Etapa desconhecida: {refazer}. Opções: {', '.join(ETAPAS)}")
+        sys.exit(1)
+    alvo = Path(args[0])
     if not alvo.exists():
         print(f"Caminho não encontrado: {alvo}")
         sys.exit(1)
@@ -48,18 +117,19 @@ def main() -> None:
             sys.exit(1)
         for video in videos:
             pasta = pasta_do_video(video)
-            if (pasta / "concluido.txt").exists():
+            # Sem --refazer, vídeo concluído é pulado; com --refazer, refaz mesmo.
+            if refazer is None and (pasta / "concluido.txt").exists():
                 print(f"pulo {video.name} (concluido.txt existe)")
                 logging.info("pulado: %s (concluido.txt existe)", video)
                 continue
             try:
-                processar_video(video)
+                processar_video(video, refazer)
             except Exception as erro:
                 # Um erro não pode parar os outros.
                 print(f"ERRO em {video.name}: {erro}")
                 logging.exception("erro ao processar %s", video)
     else:
-        processar_video(alvo)
+        processar_video(alvo, refazer)
 
 
 if __name__ == "__main__":
