@@ -8,6 +8,9 @@ FOLGA_DEPOIS = 3.0
 NOTA_MINIMA = 6
 MAX_CORTES = 15
 CORTE_MAXIMO = 75
+# Passo 32: nomes dos amigos, do jogo, gírias etc. para guiar a transcrição.
+# Vazio desliga; se preenchido, vira `initial_prompt` do faster-whisper.
+VOCABULARIO = ""
 BONUS_RISADA = 1.0
 GRITO_DURACAO_MINIMA = 0.4
 GRITO_UNIR_SEGUNDOS = 0.2

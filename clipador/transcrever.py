@@ -25,12 +25,17 @@ def executar(video: Path, pasta: Path) -> None:
     from faster_whisper import WhisperModel
 
     modelo = WhisperModel(config.MODELO_WHISPER, device="cuda", compute_type="int8_float16")
-    segmentos, info = modelo.transcribe(
-        str(pasta / "audio.wav"),
-        language=config.IDIOMA,
-        vad_filter=True,
-        word_timestamps=True,
-    )
+    kwargs = {
+        "language": config.IDIOMA,
+        "vad_filter": True,
+        "word_timestamps": True,
+        # Passo 32: não condicionar no texto anterior evita repetições inventadas.
+        "condition_on_previous_text": False,
+    }
+    # Passo 32: vocabulário guia a transcrição quando preenchido.
+    if config.VOCABULARIO.strip():
+        kwargs["initial_prompt"] = config.VOCABULARIO
+    segmentos, info = modelo.transcribe(str(pasta / "audio.wav"), **kwargs)
 
     lista_segmentos = []
     for seg in segmentos:
