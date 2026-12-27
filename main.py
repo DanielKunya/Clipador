@@ -90,6 +90,13 @@ def processar_video(video: Path, refazer: str | None = None) -> None:
             progresso.pop(etapa, None)
         inicio = ETAPAS.index(refazer)
 
+    # Passo 25: se alguma etapa vai rodar, apaga concluido.txt antes de começar —
+    # assim uma falha no meio do caminho não deixa o vídeo marcado como concluído.
+    if any(progresso.get(etapa) != "concluido" for etapa in ETAPAS[inicio:]):
+        caminho_concluido = pasta / "concluido.txt"
+        if caminho_concluido.exists():
+            caminho_concluido.unlink()
+
     for etapa in ETAPAS[inicio:]:
         if progresso.get(etapa) == "concluido":
             print(f"pulo {etapa} (progresso.json marca como concluido)")
@@ -143,19 +150,29 @@ def main() -> None:
         if not videos:
             print(f"Nenhum vídeo em {alvo}")
             sys.exit(1)
+        # Passo 25: conta concluídos, pulados e com erro para o resumo do fim.
+        concluidos, pulados, com_erro = [], [], []
         for video in videos:
             pasta = pasta_do_video(video)
             # Sem --refazer, vídeo concluído é pulado; com --refazer, refaz mesmo.
             if refazer is None and (pasta / "concluido.txt").exists():
                 print(f"pulo {video.name} (concluido.txt existe)")
                 logging.info("pulado: %s (concluido.txt existe)", video)
+                pulados.append(video.name)
                 continue
             try:
                 processar_video(video, refazer)
+                concluidos.append(video.name)
             except Exception as erro:
                 # Um erro não pode parar os outros.
                 print(f"ERRO em {video.name}: {erro}")
                 logging.exception("erro ao processar %s", video)
+                com_erro.append(video.name)
+        # Passo 25: resumo do lote.
+        print(f"Resumo do lote: {len(concluidos)} concluído(s), "
+              f"{len(pulados)} pulado(s), {len(com_erro)} com erro")
+        if com_erro:
+            print("Com erro: " + ", ".join(com_erro))
     else:
         processar_video(alvo, refazer)
 

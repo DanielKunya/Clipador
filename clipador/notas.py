@@ -125,6 +125,7 @@ def executar(video: Path, pasta: Path) -> None:
         prompt = PROMPT + "\n" + exemplos
 
     candidatos = []
+    blocos_falhados = 0
     for bloco_inicio, bloco_fim in _montar_blocos(transcricao["duracao"]):
         linhas = _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim)
         if not linhas:
@@ -150,6 +151,8 @@ def executar(video: Path, pasta: Path) -> None:
                 print(f"Bloco {bloco_inicio:.0f}s: tentativa {tentativa + 1} falhou: {erro}")
 
         if resposta is None:
+            # Passo 25: conta o bloco falhado para avisar no fim.
+            blocos_falhados += 1
             print(f"AVISO: pulando bloco {bloco_inicio:.0f}s-{bloco_fim:.0f}s (resposta inválida).")
             continue
 
@@ -162,8 +165,15 @@ def executar(video: Path, pasta: Path) -> None:
     salvar_json(pasta / "candidatos.json", candidatos)
     print(f"Candidatos salvos: {pasta / 'candidatos.json'} ({len(candidatos)})")
 
-    # Libera a placa.
-    ollama.generate(model=config.MODELO_IA, keep_alive=0)
+    # Libera a placa (Passo 25: mesmo quando há blocos falhados, sem esconder o erro).
+    try:
+        ollama.generate(model=config.MODELO_IA, keep_alive=0)
+    except Exception:
+        pass
+
+    # Passo 25: se algum bloco falhou, termina com erro para a etapa não parecer sucesso.
+    if blocos_falhados:
+        raise SystemExit(f"{blocos_falhados} blocos falharam")
 
 
 if __name__ == "__main__":
