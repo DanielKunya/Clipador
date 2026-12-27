@@ -1,11 +1,12 @@
-"""Passos 6, 9, 10, 13, 16 e 17: roda as etapas de um vídeo (ou de uma pasta inteira)
-e retoma de onde parou usando `progresso.json`."""
+"""Passos 6, 9, 10, 13, 16, 17, 25 e 26: roda as etapas de um vídeo (ou de uma pasta
+inteira) e retoma de onde parou usando `progresso.json`."""
 
 import logging
 import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from clipador.util import (
@@ -29,22 +30,45 @@ EXTENSOES = {".mp4", ".mkv", ".mov"}
 
 
 def _herdar_status(pasta: Path) -> None:
-    """Passo 16: corte novo que se sobrepõe em mais de 50% a um corte antigo
-    aprovado ou descartado herda o `status` do antigo (de `cortes_anterior.json`)."""
+    """Passos 16 e 26: herda o trabalho feito nos cortes antigos.
+
+    Corte novo que se sobrepõe em mais de 50% a um corte antigo aprovado ou
+    descartado herda `status`, `avaliado_em` e `ajustado_manualmente`; se o
+    antigo foi ajustado na mão, herda também `inicio` e `fim`. Corte antigo
+    aprovado sem equivalente novo continua na lista. No fim os `id` são
+    renumerados por ordem de `inicio`."""
     anteriores = ler_json(pasta / "cortes_anterior.json")
     novos = ler_json(pasta / "cortes.json")
+    casados = set()  # índices de anteriores que casaram com algum novo
     for novo in novos:
         duracao_novo = novo["fim"] - novo["inicio"]
         if duracao_novo <= 0:
             continue
-        for velho in anteriores:
+        for i, velho in enumerate(anteriores):
             if velho["status"] not in ("aprovado", "descartado"):
                 continue
             sobre = max(0.0, min(novo["fim"], velho["fim"])
                         - max(novo["inicio"], velho["inicio"]))
             if sobre / duracao_novo > 0.5:
+                casados.add(i)
                 novo["status"] = velho["status"]
+                # Passo 26: herda quando foi avaliado e, se mexeram na mão,
+                # herda os tempos ajustados também.
+                if "avaliado_em" in velho:
+                    novo["avaliado_em"] = velho["avaliado_em"]
+                novo["ajustado_manualmente"] = bool(velho.get("ajustado_manualmente", False))
+                if velho.get("ajustado_manualmente"):
+                    novo["inicio"] = velho["inicio"]
+                    novo["fim"] = velho["fim"]
                 break
+    # Passo 26: corte antigo aprovado sem equivalente novo continua na lista.
+    for i, velho in enumerate(anteriores):
+        if i not in casados and velho["status"] == "aprovado":
+            novos.append(dict(velho))
+    # Passo 26: renumera os id por ordem de inicio.
+    novos.sort(key=lambda c: c["inicio"])
+    for numero, corte in enumerate(novos, start=1):
+        corte["id"] = numero
     salvar_json(pasta / "cortes.json", novos)
 
 
@@ -105,6 +129,9 @@ def processar_video(video: Path, refazer: str | None = None) -> None:
         if etapa == "selecionar" and (pasta / "cortes.json").exists():
             # Passo 16: guarda os cortes antigos para herdar aprovações.
             shutil.copy2(pasta / "cortes.json", pasta / "cortes_anterior.json")
+            # Passo 26: backup com data para não perder histórico entre refações.
+            carimbo = datetime.now().strftime("%Y%m%d_%H%M%S")
+            shutil.copy2(pasta / "cortes.json", pasta / f"cortes_{carimbo}.json")
         _rodar_etapa(etapa, video)
         if etapa == "selecionar" and (pasta / "cortes_anterior.json").exists():
             _herdar_status(pasta)
