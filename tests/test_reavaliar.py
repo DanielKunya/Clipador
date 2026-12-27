@@ -3,6 +3,13 @@ nota final (média), validação 0-10 e desligar com SEGUNDA_PASSADA = False."""
 
 import json
 
+import pytest
+
+# Passo 41: no CI só existem pytest e numpy — sem ollama/pydantic o arquivo é
+# pulado em vez de falhar.
+pytest.importorskip("ollama")
+pytest.importorskip("pydantic")
+
 import config
 from clipador.reavaliar import (
     Resposta,

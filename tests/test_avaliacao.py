@@ -1,6 +1,12 @@
 """Teste do Passo 29: corte manual em revisar.py e métricas em avaliacao.py
 (taxa só da IA, momentos perdidos, % de ajuste e motivos de descarte)."""
 
+import pytest
+
+# Passo 41: no CI só existem pytest e numpy — sem gradio o arquivo é pulado em
+# vez de falhar.
+pytest.importorskip("gradio")
+
 from clipador.avaliacao import (
     executar,
     _contar,

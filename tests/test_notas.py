@@ -3,6 +3,13 @@ linha_inicio/linha_fim e o Python converte para segundos; candidatos.json não
 muda de formato. Passo 35: segmentos que cruzam a borda do bloco entram e a
 validação usa os limites das linhas enviadas."""
 
+import pytest
+
+# Passo 41: no CI só existem pytest e numpy — sem ollama/pydantic o arquivo é
+# pulado em vez de falhar.
+pytest.importorskip("ollama")
+pytest.importorskip("pydantic")
+
 from clipador.notas import (
     Trecho,
     _converter_linhas,

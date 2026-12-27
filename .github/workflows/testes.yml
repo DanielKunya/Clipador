@@ -1,0 +1,25 @@
+name: Testes
+
+# Passo 41: roda os testes a cada push. Só de pytest e numpy — os testes não
+# podem exigir GPU, Ollama ou FFmpeg (quem precisa desses usa
+# pytest.importorskip e é pulado quando o pacote não existe).
+
+on: push
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar o Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar só pytest e numpy
+        run: python -m pip install pytest numpy
+
+      - name: Rodar os testes
+        run: python -m pytest
