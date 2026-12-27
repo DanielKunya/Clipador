@@ -1,6 +1,7 @@
-"""Passos 8, 19 e 20: tela de revisão completa dos cortes com Gradio.
+"""Passos 8, 19, 20 e 24: tela de revisão completa dos cortes com Gradio.
 Salva status e tempos em cortes.json na hora."""
 
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -98,28 +99,47 @@ def executar(video: Path, pasta: Path) -> None:
         return _avaliar(indice, "descartado")
 
     def refazer(indice, inicio, fim):
-        """Passo 20: aplica Início/Fim, refaz o clipe com cortar_um e atualiza a tela."""
+        """Passo 20: aplica Início/Fim, refaz o clipe com cortar_um e atualiza a tela.
+        Passo 24: trabalha numa cópia (`novo = dict(corte)`); só copia os valores novos
+        para `corte` se `cortar_um` terminar sem erro. Captura também
+        `subprocess.CalledProcessError` (ffmpeg falhou)."""
         indice = int(indice)
         corte = cortes[indice]
+        novo = dict(corte)
         try:
-            corte["inicio"] = float(inicio)
-            corte["fim"] = float(fim)
-            cortar_um(video, pasta, corte)
-        except (TypeError, ValueError) as erro:
-            print(f"AVISO: {erro}")
+            novo["inicio"] = float(inicio)
+            novo["fim"] = float(fim)
+            cortar_um(video, pasta, novo)
+        except (TypeError, ValueError, subprocess.CalledProcessError) as erro:
+            gr.Warning(f"Clipe não gerado: {erro}")
             return _estados(cortes, indice, transcricao, pasta)
+        if (novo["inicio"] != corte["inicio"] or novo["fim"] != corte["fim"]):
+            corte["ajustado_manualmente"] = True
+        corte.update(novo)
         salvar_json(caminho, cortes)
+        gr.Info(f"Clipe do corte {corte['id']} gerado: "
+                f"{novo['inicio']:.2f}s até {novo['fim']:.2f}s.")
         return _estados(cortes, indice, transcricao, pasta)
 
     def gerar_legendas():
-        """Passo 20: chama o módulo existente de legendas."""
+        """Passo 20: chama o módulo existente de legendas. Passo 24: avisa o resultado."""
         from clipador import legendas
-        legendas.executar(video, pasta)
+        try:
+            legendas.executar(video, pasta)
+        except Exception as erro:
+            gr.Warning(f"Legendas não geradas: {erro}")
+            return
+        gr.Info("Legendas geradas.")
 
     def gerar_compilado():
-        """Passo 20: chama o módulo existente de compilação."""
+        """Passo 20: chama o módulo existente de compilação. Passo 24: avisa o resultado."""
         from clipador import compilar
-        compilar.executar(video, pasta)
+        try:
+            compilar.executar(video, pasta)
+        except Exception as erro:
+            gr.Warning(f"Compilado não gerado: {erro}")
+            return
+        gr.Info("Compilado gerado.")
 
     with gr.Blocks() as demo:
         with gr.Row():
