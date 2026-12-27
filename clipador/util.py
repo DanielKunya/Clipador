@@ -63,6 +63,27 @@ def salvar_json(caminho: Path, dados) -> None:
     tmp.replace(caminho)
 
 
+# Passo 39: cache do resultado de `tem_nvenc()` (None = ainda não perguntado),
+# para não chamar o FFmpeg uma vez por corte.
+_NVENC = None
+
+
+def tem_nvenc() -> bool:
+    """Passo 39: o FFmpeg instalado tem o encoder `h264_nvenc` (GPU NVIDIA)?
+    Sem FFmpeg ou sem o encoder, devolve False (quem chama decide o que fazer)."""
+    global _NVENC
+    if _NVENC is None:
+        try:
+            saida = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-encoders"],
+                check=True, capture_output=True, text=True,
+            ).stdout
+            _NVENC = "h264_nvenc" in saida
+        except (OSError, subprocess.SubprocessError):
+            _NVENC = False
+    return _NVENC
+
+
 def duracao(video: Path) -> float:
     """Duração do vídeo em segundos via ffprobe."""
     resultado = subprocess.run(

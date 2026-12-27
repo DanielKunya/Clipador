@@ -1,10 +1,21 @@
-"""Passos 6, 20, 27 e 33: corta os clipes com ffmpeg (h264_nvenc + loudnorm) e salva `arquivo` em cortes.json."""
+"""Passos 6, 20, 27, 33 e 39: corta os clipes com ffmpeg (h264_nvenc com GPU ou
+libx264 sem NVENC; áudio com loudnorm) e salva `arquivo` em cortes.json."""
 
 import subprocess
 from pathlib import Path
 
 from clipador.audio import faixas_a_usar
-from clipador.util import cli, duracao, ler_json, salvar_json
+from clipador.util import cli, duracao, ler_json, salvar_json, tem_nvenc
+
+
+def _args_codec() -> list[str]:
+    """Passo 39: usa `h264_nvenc` quando há GPU NVIDIA com NVENC; sem NVENC,
+    cai para `libx264` (CPU), com qualidade equivalente (crf 23)."""
+    if tem_nvenc():
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23",
+                "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p"]
 
 
 def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
@@ -42,8 +53,7 @@ def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
         entradas = "".join(f"[0:a:{i}]" for i in faixas)
         filtro = f"{entradas}amix=inputs={len(faixas)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]"
         args += ["-filter_complex", filtro, "-map", "[a]"]
-    args += [
-        "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23", "-pix_fmt", "yuv420p",
+    args += _args_codec() + [
         "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
         str(tmp),
     ]
