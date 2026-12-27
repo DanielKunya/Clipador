@@ -1,6 +1,9 @@
 MODELO_WHISPER = "large-v3-turbo"
 MODELO_IA = "qwen3:8b"
 IDIOMA = "pt"
+# Passo 33: faixas de áudio do vídeo a usar (ex.: [0] ou [1, 2] quando o OBS
+# grava vozes em faixas separadas). Com mais de uma, mistura com amix e loudnorm.
+FAIXAS_AUDIO = [0]
 BLOCO_SEGUNDOS = 240
 SOBREPOSICAO_SEGUNDOS = 30
 FOLGA_ANTES = 5.0

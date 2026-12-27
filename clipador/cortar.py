@@ -1,8 +1,9 @@
-"""Passos 6, 20 e 27: corta os clipes com ffmpeg (h264_nvenc + loudnorm) e salva `arquivo` em cortes.json."""
+"""Passos 6, 20, 27 e 33: corta os clipes com ffmpeg (h264_nvenc + loudnorm) e salva `arquivo` em cortes.json."""
 
 import subprocess
 from pathlib import Path
 
+from clipador.audio import faixas_a_usar
 from clipador.util import cli, duracao, ler_json, salvar_json
 
 
@@ -25,20 +26,28 @@ def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
     # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
     # Ctrl+C não deixa .mp4 final pela metade.
     tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
-    subprocess.run(
-        [
-            "ffmpeg", "-y",
-            "-ss", str(inicio),
-            "-i", str(video),
-            "-t", str(duracao_corte),
-            "-map", "0:v:0", "-map", "0:a:0",
-            "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23", "-pix_fmt", "yuv420p",
-            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-            "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
-            str(tmp),
-        ],
-        check=True,
-    )
+    faixas = faixas_a_usar(video)
+    args = [
+        "ffmpeg", "-y",
+        "-ss", str(inicio),
+        "-i", str(video),
+        "-t", str(duracao_corte),
+        "-map", "0:v:0",
+    ]
+    if len(faixas) == 1:
+        # Passo 33: comportamento antigo, uma faixa só.
+        args += ["-map", f"0:a:{faixas[0]}", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+    else:
+        # Passo 33: mistura as faixas sem normalização e aplica loudnorm depois.
+        entradas = "".join(f"[0:a:{i}]" for i in faixas)
+        filtro = f"{entradas}amix=inputs={len(faixas)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]"
+        args += ["-filter_complex", filtro, "-map", "[a]"]
+    args += [
+        "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23", "-pix_fmt", "yuv420p",
+        "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
+        str(tmp),
+    ]
+    subprocess.run(args, check=True)
     if tmp.stat().st_size == 0:
         raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
     tmp.replace(destino)
