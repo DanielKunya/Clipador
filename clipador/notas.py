@@ -1,8 +1,12 @@
-"""Passos 4, 19 e 30: a IA dá notas para os trechos e salva `candidatos.json`.
+"""Passos 4, 19, 30 e 35: a IA dá notas para os trechos e salva `candidatos.json`.
 
 Passo 30: as linhas do bloco são numeradas (`L1 texto`, `L2 *RISADA*`) e a IA
 devolve `linha_inicio`/`linha_fim` (inteiros); o Python converte para segundos.
-O formato de `candidatos.json` NÃO muda."""
+O formato de `candidatos.json` NÃO muda.
+
+Passo 35: entra no bloco todo segmento que CRUZA a borda (`seg.fim >
+bloco_inicio` e `seg.inicio < bloco_fim`) e os trechos são validados pelos
+limites das linhas enviadas, não pelos limites do bloco."""
 
 from pathlib import Path
 
@@ -53,7 +57,8 @@ def _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim):
     linha `L{i+1}`."""
     itens = []
     for seg in transcricao["segmentos"]:
-        if seg["inicio"] >= bloco_inicio and seg["inicio"] < bloco_fim:
+        # Passo 35: segmentos que cruzam a borda do bloco também entram.
+        if seg["fim"] > bloco_inicio and seg["inicio"] < bloco_fim:
             itens.append((seg["inicio"], seg["fim"], seg["texto"].strip()))
     for ev in eventos:
         if ev["inicio"] >= bloco_inicio and ev["inicio"] < bloco_fim:
@@ -83,11 +88,13 @@ def _converter_linhas(trecho: Trecho, times: list[tuple[float, float]]):
 
 
 def _validar(inicio: float, fim: float, nota: int,
-             bloco_inicio: float, bloco_fim: float) -> bool:
+             limite_inicio: float, limite_fim: float) -> bool:
+    """Passo 35: `limite_inicio`/`limite_fim` são os limites das linhas
+    ENVIADAS à IA (podem ultrapassar o bloco, pois segmento cruza a borda)."""
     duracao = fim - inicio
     if fim <= inicio:
         return False
-    if inicio < bloco_inicio or fim > bloco_fim:
+    if inicio < limite_inicio or fim > limite_fim:
         return False
     if duracao < 5 or duracao > 90:
         return False
@@ -195,7 +202,9 @@ def executar(video: Path, pasta: Path) -> None:
                       f"{trecho.model_dump()}")
                 continue
             inicio, fim = convertido
-            if _validar(inicio, fim, trecho.nota, bloco_inicio, bloco_fim):
+            # Passo 35: valida pelos limites das linhas ENVIADAS (times), que
+            # podem ultrapassar o bloco porque segmentos cruzam a borda.
+            if _validar(inicio, fim, trecho.nota, times[0][0], times[-1][1]):
                 # Passo 30: o formato de candidatos.json NÃO muda.
                 candidatos.append({"inicio": inicio, "fim": fim,
                                    "nota": trecho.nota, "motivo": trecho.motivo})

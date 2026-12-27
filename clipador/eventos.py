@@ -1,4 +1,6 @@
-"""Passo 7: detecta risadas (YAMNet) e gritos (RMS) e salva `eventos.json`."""
+"""Passos 7, 15 e 35: detecta risadas (YAMNet) e gritos (RMS) e salva
+`eventos.json`. Passo 35: cada RISADA grava `confianca`; sem classe de risada
+no class map, não se chama `max()` em lista vazia."""
 
 from pathlib import Path
 
@@ -44,15 +46,22 @@ def _unir_eventos(eventos: list[dict], gap: float = 1.0) -> list[dict]:
 def _detectar_risadas(modelo, nomes: list[str], indices_risada: set[int],
                       pedacos: list[tuple[float, np.ndarray]], sr: int) -> list[dict]:
     eventos = []
+    if not indices_risada:
+        # Passo 35: sem classe de risada, não chama max() em lista vazia.
+        return eventos
+    colunas = list(indices_risada)  # numpy não indexa com set
     for pedaco_inicio, pedaco in pedacos:
         scores, _, _ = modelo(pedaco)
         scores = scores.numpy()
         for i in range(scores.shape[0]):
-            if scores[i, indices_risada].max() >= LIMITE_RISADA:
+            confianca = float(scores[i, colunas].max())
+            if confianca >= LIMITE_RISADA:
                 inicio = pedaco_inicio + i * AVANCO_SEGUNDOS
                 eventos.append({"inicio": round(inicio, 2),
                                 "fim": round(inicio + COBERTURA_SEGUNDOS, 2),
-                                "tipo": "RISADA"})
+                                "tipo": "RISADA",
+                                # Passo 35: confiança da maior classe de risada.
+                                "confianca": round(confianca, 3)})
     return eventos
 
 

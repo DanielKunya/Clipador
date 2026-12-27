@@ -1,6 +1,7 @@
-"""Teste do Passo 30: linhas numeradas (L1, L2, ...) em notas.py, a IA devolve
+"""Testes do Passo 30: linhas numeradas (L1, L2, ...) em notas.py, a IA devolve
 linha_inicio/linha_fim e o Python converte para segundos; candidatos.json não
-muda de formato."""
+muda de formato. Passo 35: segmentos que cruzam a borda do bloco entram e a
+validação usa os limites das linhas enviadas."""
 
 from clipador.notas import (
     Trecho,
@@ -83,3 +84,26 @@ def test_trecho_tem_campos_de_linha():
     assert "linha_fim" in campos
     assert campos["linha_inicio"].annotation is int
     assert campos["linha_fim"].annotation is int
+
+
+def test_segmento_que_cruza_a_borda_do_bloco_entra():
+    # Passo 35: segmentos que cruzam a borda do bloco também entram.
+    transcricao = {
+        "duracao": 30.0,
+        "segmentos": [
+            {"inicio": 5.0, "fim": 15.0, "texto": "cruza o começo"},
+            {"inicio": 18.0, "fim": 25.0, "texto": "cruza o fim"},
+            {"inicio": 0.0, "fim": 5.0, "texto": "inteiro antes"},
+            {"inicio": 25.0, "fim": 30.0, "texto": "inteiro depois"},
+        ],
+    }
+    linhas, times = _linhas_do_bloco(transcricao, [], 10.0, 20.0)
+    assert linhas == ["L1 cruza o começo", "L2 cruza o fim"]
+    assert times == [(5.0, 15.0), (18.0, 25.0)]
+
+
+def test_validar_usa_limites_das_linhas_enviadas():
+    # Passo 35: as linhas enviadas à IA podem ultrapassar o bloco; a validação
+    # usa esses limites, não os do bloco.
+    assert _validar(8.0, 22.0, 8, 5.0, 25.0) is True
+    assert _validar(4.0, 22.0, 8, 5.0, 25.0) is False  # antes da primeira linha
