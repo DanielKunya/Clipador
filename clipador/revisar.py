@@ -1,4 +1,4 @@
-"""Passos 8, 19, 20 e 24: tela de revisão completa dos cortes com Gradio.
+"""Passos 8, 19, 20, 24 e 29: tela de revisão completa dos cortes com Gradio.
 Salva status e tempos em cortes.json na hora."""
 
 import subprocess
@@ -9,6 +9,10 @@ import gradio as gr
 
 from clipador.cortar import cortar_um
 from clipador.util import cli, ler_json, salvar_json
+
+# Passo 29: motivos registrados no `motivo_descarte` ao descartar.
+MOTIVOS_DESCARTE = ["sem graça", "começa tarde", "termina cedo",
+                    "longo demais", "repetido", "outro"]
 
 
 def _rotulos(cortes: list[dict]) -> list[tuple[str, int]]:
@@ -43,6 +47,25 @@ def _miniatura(corte: dict, pasta: Path):
 def _video(corte: dict):
     arquivo = corte.get("arquivo")
     return arquivo if arquivo and Path(arquivo).exists() else None
+
+
+def _corte_manual(proximo_id: int, inicio: float, fim: float, motivo: str) -> dict:
+    """Passo 29: monta o corte que a IA perdeu. Origem "manual", já aprovado
+    com nota 10 (quem mandou bem foi o usuário, não a IA)."""
+    return {
+        "id": proximo_id,
+        "inicio": inicio,
+        "fim": fim,
+        "nota": 10,
+        "motivo": motivo,
+        "status": "aprovado",
+        "origem": "manual",
+        "arquivo": None,
+        "titulo": None,
+        "descricao": None,
+        "tags": [],
+        "avaliado_em": datetime.now().isoformat(),
+    }
 
 
 def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path):
@@ -83,10 +106,13 @@ def executar(video: Path, pasta: Path) -> None:
     def ao_trocar(indice):
         return _estados(cortes, indice, transcricao, pasta)
 
-    def _avaliar(indice, status: str):
+    def _avaliar(indice, status: str, motivo_descarte=None):
         corte = cortes[int(indice)]
         corte["status"] = status
         corte["avaliado_em"] = datetime.now().isoformat()
+        if motivo_descarte is not None:
+            # Passo 29: grava por que o corte foi descartado.
+            corte["motivo_descarte"] = motivo_descarte
         salvar_json(caminho, cortes)
         # Passo 20: depois de avaliar, vai ao próximo pendente.
         proximo = _proximo_pendente(cortes, int(indice))
@@ -95,8 +121,30 @@ def executar(video: Path, pasta: Path) -> None:
     def aprovar(indice):
         return _avaliar(indice, "aprovado")
 
-    def descartar(indice):
-        return _avaliar(indice, "descartado")
+    def descartar(indice, motivo):
+        # Passo 29: o motivo vem do dropdown "Motivo do descarte".
+        return _avaliar(indice, "descartado", motivo)
+
+    def adicionar_manual(indice, inicio, fim, motivo):
+        """Passo 29: adiciona um corte que a IA perdeu. Grava origem "manual",
+        status "aprovado" e nota 10 em cortes.json na hora."""
+        indice = int(indice)
+        try:
+            inicio = float(inicio)
+            fim = float(fim)
+        except (TypeError, ValueError):
+            gr.Warning("Manual: informe Início e Fim como números.")
+            return _estados(cortes, indice, transcricao, pasta)
+        if not 0 <= inicio < fim:
+            gr.Warning(f"Manual: tempos inválidos "
+                       f"(início={inicio}, fim={fim}; precisa 0 <= Início < Fim).")
+            return _estados(cortes, indice, transcricao, pasta)
+        proximo_id = max((c["id"] for c in cortes), default=0) + 1
+        cortes.append(_corte_manual(proximo_id, inicio, fim, motivo or "(manual)"))
+        salvar_json(caminho, cortes)
+        gr.Info(f"Corte manual {proximo_id} adicionado: "
+                f"{inicio:.2f}s até {fim:.2f}s.")
+        return _estados(cortes, len(cortes) - 1, transcricao, pasta)
 
     def refazer(indice, inicio, fim):
         """Passo 20: aplica Início/Fim, refaz o clipe com cortar_um e atualiza a tela.
@@ -155,11 +203,22 @@ def executar(video: Path, pasta: Path) -> None:
                     campo_inicio = gr.Number(value=cortes[0]["inicio"], label="Início",
                                              precision=2)
                     campo_fim = gr.Number(value=cortes[0]["fim"], label="Fim", precision=2)
+                # Passo 29: campos do corte manual (o que a IA deixou passar).
+                with gr.Row():
+                    campo_manual_inicio = gr.Number(value=None, label="Manual: Início",
+                                                    precision=2)
+                    campo_manual_fim = gr.Number(value=None, label="Manual: Fim",
+                                                 precision=2)
+                    campo_manual_motivo = gr.Textbox(value="", label="Manual: motivo")
 
         with gr.Row():
             botao_aprovar = gr.Button("Aprovar")
+            # Passo 29: motivo exigido (ou escolhido) ao descartar.
+            motivo_descarte = gr.Dropdown(choices=MOTIVOS_DESCARTE, value=None,
+                                          label="Motivo do descarte")
             botao_descartar = gr.Button("Descartar")
             botao_refazer = gr.Button("Refazer clipe")
+            botao_manual = gr.Button("Adicionar corte manual")
             botao_legendas = gr.Button("Gerar legendas")
             botao_compilado = gr.Button("Gerar compilado")
 
@@ -167,8 +226,11 @@ def executar(video: Path, pasta: Path) -> None:
 
         lista.change(ao_trocar, inputs=lista, outputs=saidas)
         botao_aprovar.click(aprovar, inputs=lista, outputs=saidas)
-        botao_descartar.click(descartar, inputs=lista, outputs=saidas)
+        botao_descartar.click(descartar, inputs=[lista, motivo_descarte], outputs=saidas)
         botao_refazer.click(refazer, inputs=[lista, campo_inicio, campo_fim], outputs=saidas)
+        botao_manual.click(adicionar_manual,
+                           inputs=[lista, campo_manual_inicio, campo_manual_fim,
+                                   campo_manual_motivo], outputs=saidas)
         botao_legendas.click(gerar_legendas, inputs=None, outputs=None)
         botao_compilado.click(gerar_compilado, inputs=None, outputs=None)
 

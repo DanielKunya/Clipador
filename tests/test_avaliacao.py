@@ -1,0 +1,111 @@
+"""Teste do Passo 29: corte manual em revisar.py e métricas em avaliacao.py
+(taxa só da IA, momentos perdidos, % de ajuste e motivos de descarte)."""
+
+from clipador.avaliacao import (
+    executar,
+    _contar,
+    _momentos_perdidos,
+    _motivos_descarte,
+    _percentual_ajuste,
+)
+from clipador.revisar import MOTIVOS_DESCARTE, _corte_manual
+from clipador.util import ler_json, salvar_json
+
+
+def _corte(id_: int, inicio: float, fim: float, status: str = "pendente", **extras):
+    corte = {
+        "id": id_,
+        "inicio": inicio,
+        "fim": fim,
+        "nota": 8,
+        "motivo": "motivo",
+        "status": status,
+        "arquivo": None,
+        "titulo": None,
+        "descricao": None,
+        "tags": [],
+    }
+    corte.update(extras)
+    return corte
+
+
+def test_corte_manual_tem_origem_manual_aprovado_nota_10():
+    corte = _corte_manual(7, 10.0, 20.0, "gate final")
+    assert corte["origem"] == "manual"
+    assert corte["status"] == "aprovado"
+    assert corte["nota"] == 10
+    assert corte["motivo"] == "gate final"
+    assert corte["id"] == 7
+    assert corte["inicio"] == 10.0
+    assert corte["fim"] == 20.0
+
+
+def test_lista_de_motivos_de_descarte():
+    assert MOTIVOS_DESCARTE == ["sem graça", "começa tarde", "termina cedo",
+                                "longo demais", "repetido", "outro"]
+
+
+def test_contar_ignora_cortes_manuais():
+    cortes = [
+        _corte(1, 0.0, 10.0, "aprovado"),
+        _corte(2, 10.0, 20.0, "descartado"),
+        _corte(3, 20.0, 30.0, "pendente"),
+        _corte(4, 30.0, 40.0, "aprovado", origem="manual"),
+    ]
+    contagem = _contar(cortes)
+    assert contagem == {"aprovado": 1, "descartado": 1, "pendente": 1}
+
+
+def test_percentual_ajuste_e_momentos_perdidos():
+    cortes = [
+        _corte(1, 0.0, 10.0, "aprovado", ajustado_manualmente=True),
+        _corte(2, 10.0, 20.0, "aprovado"),
+        _corte(3, 20.0, 30.0, "descartado"),
+        _corte(4, 30.0, 40.0, "aprovado", origem="manual"),
+    ]
+    # 1 ajustado entre 3 cortes da IA.
+    assert _percentual_ajuste(cortes) == 1 / 3
+    assert _momentos_perdidos(cortes) == 1
+    # Só manual: sem cortes da IA, percentual é None.
+    so_manual = [_corte(1, 0.0, 10.0, "aprovado", origem="manual")]
+    assert _percentual_ajuste(so_manual) is None
+    assert _momentos_perdidos(so_manual) == 1
+
+
+def test_motivos_descarte_conta_por_motivo():
+    cortes = [
+        _corte(1, 0.0, 10.0, "descartado", motivo_descarte="sem graça"),
+        _corte(2, 10.0, 20.0, "descartado", motivo_descarte="sem graça"),
+        _corte(3, 20.0, 30.0, "descartado", motivo_descarte="repetido"),
+        _corte(4, 30.0, 40.0, "aprovado"),
+    ]
+    assert _motivos_descarte(cortes) == {"sem graça": 2, "repetido": 1}
+
+
+def test_executar_imprime_taxa_so_da_ia_e_demais_metricas(
+        tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    pasta = tmp_path / "saida" / "video1"
+    pasta.mkdir(parents=True)
+    cortes = [
+        _corte(1, 0.0, 10.0, "aprovado"),
+        _corte(2, 10.0, 20.0, "descartado", motivo_descarte="começa tarde"),
+        _corte(3, 20.0, 30.0, "aprovado", origem="manual", motivo="melhor momento"),
+        _corte(4, 30.0, 40.0, "pendente"),
+    ]
+    salvar_json(pasta / "cortes.json", cortes)
+
+    executar()
+    texto = capsys.readouterr().out
+
+    assert "video1:" in texto
+    # Taxa só da IA: 1 aprovado / (1 aprovado + 1 descartado) = 50%.
+    assert "taxa=50%" in texto
+    assert "manuais=1" in texto
+    assert "ajuste=0%" in texto
+    assert "motivos=começa tarde=1" in texto
+    assert "TOTAL:" in texto
+    assert "taxa=50%" in texto
+    assert "manuais=1" in texto
+    # O cortes.json não foi alterado pela avaliação.
+    assert ler_json(pasta / "cortes.json") == cortes
