@@ -1,4 +1,4 @@
-"""Passo 11: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
+"""Passos 11 e 19: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
 
 import subprocess
 from pathlib import Path
@@ -74,10 +74,12 @@ def executar(video: Path, pasta: Path) -> None:
     for corte in cortes:
         if corte["status"] != "aprovado":
             continue
-        arquivo = Path(corte["arquivo"])
-        if not arquivo.exists():
+        # Passo 19: arquivo nulo ou ausente avisa o id e pula, sem quebrar.
+        arquivo = corte.get("arquivo")
+        if not arquivo or not Path(arquivo).exists():
             print(f"AVISO: corte {corte['id']} sem clipe, pulando.")
             continue
+        arquivo = Path(arquivo)
 
         _criar_ass(transcricao, corte, pasta)
         destino = pasta_verticais / f"corte_{corte['id']:03d}.mp4"

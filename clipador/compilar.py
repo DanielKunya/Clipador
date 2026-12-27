@@ -1,4 +1,4 @@
-"""Passo 12: junta os cortes aprovados em compilado.mp4."""
+"""Passos 12 e 19: junta os cortes aprovados em compilado.mp4."""
 
 import subprocess
 from pathlib import Path
@@ -11,10 +11,17 @@ FILTRO_UNICO = ("scale=1920:1080:force_original_aspect_ratio=decrease,"
 
 def executar(video: Path, pasta: Path) -> None:
     cortes = ler_json(pasta / "cortes.json")
-    aprovados = sorted(
-        [c for c in cortes if c["status"] == "aprovado" and c.get("arquivo")],
-        key=lambda c: c["inicio"],
-    )
+    # Passo 19: aprovados com arquivo nulo ou ausente avisam o id e pulam.
+    aprovados = []
+    for c in cortes:
+        if c["status"] != "aprovado":
+            continue
+        arquivo = c.get("arquivo")
+        if not arquivo or not Path(arquivo).exists():
+            print(f"AVISO: corte {c['id']} sem clipe, pulando.")
+            continue
+        aprovados.append(c)
+    aprovados.sort(key=lambda c: c["inicio"])
     if not aprovados:
         print("Nenhum corte aprovado; nada para compilar.")
         return

@@ -1,4 +1,4 @@
-"""Passo 4: a IA dá notas para os trechos e salva `candidatos.json`."""
+"""Passos 4 e 19: a IA dá notas para os trechos e salva `candidatos.json`."""
 
 from pathlib import Path
 
@@ -99,12 +99,15 @@ def _exemplos_humor() -> str:
     partes = []
     if aprovados:
         partes.append("O usuário GOSTOU de:")
-        for corte, transcricao in aprovados[-5:]:
+        # Passo 19: os 5 mais recentes de cada tipo (sem avaliado_em, vem primeiro).
+        recentes = sorted(aprovados, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
+        for corte, transcricao in recentes:
             falas = _falas_de(corte, transcricao)
             partes.append(f"- {corte['motivo']} Falas: {falas}")
     if descartados:
         partes.append("O usuário NÃO GOSTOU de:")
-        for corte, transcricao in descartados[-5:]:
+        recentes = sorted(descartados, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
+        for corte, transcricao in recentes:
             falas = _falas_de(corte, transcricao)
             partes.append(f"- {corte['motivo']} Falas: {falas}")
     return "\n".join(partes)

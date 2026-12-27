@@ -1,5 +1,6 @@
-"""Passo 8: tela de revisão dos cortes com Gradio. Salva status em cortes.json na hora."""
+"""Passos 8 e 19: tela de revisão dos cortes com Gradio. Salva status em cortes.json na hora."""
 
+from datetime import datetime
 from pathlib import Path
 
 import gradio as gr
@@ -35,12 +36,16 @@ def executar(video: Path, pasta: Path) -> None:
         return
 
     def aprovar(indice):
-        cortes[int(indice)]["status"] = "aprovado"
+        corte = cortes[int(indice)]
+        corte["status"] = "aprovado"
+        corte["avaliado_em"] = datetime.now().isoformat()
         salvar_json(caminho, cortes)
         return _atualizar(cortes, indice)
 
     def descartar(indice):
-        cortes[int(indice)]["status"] = "descartado"
+        corte = cortes[int(indice)]
+        corte["status"] = "descartado"
+        corte["avaliado_em"] = datetime.now().isoformat()
         salvar_json(caminho, cortes)
         return _atualizar(cortes, indice)
 
