@@ -1,11 +1,12 @@
-"""Passos 6, 9, 10, 13, 16, 17, 25 e 26: roda as etapas de um vídeo (ou de uma pasta
-inteira) e retoma de onde parou usando `progresso.json`."""
+"""Passos 6, 9, 10, 13, 16, 17, 25, 26 e 40: roda as etapas de um vídeo (ou de uma
+pasta inteira) e retoma de onde parou usando `progresso.json`."""
 
 import logging
 import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -72,6 +73,81 @@ def _herdar_status(pasta: Path) -> None:
     salvar_json(pasta / "cortes.json", novos)
 
 
+def _contar_cortes(pasta: Path) -> int:
+    """Passo 40: quantos cortes existem em `cortes.json` (0 se ainda não há)."""
+    caminho = pasta / "cortes.json"
+    if not caminho.exists():
+        return 0
+    try:
+        dados = ler_json(caminho)
+    except (OSError, ValueError):
+        return 0
+    return len(dados) if isinstance(dados, list) else 0
+
+
+def _limpar_pesados(pasta: Path) -> list[Path]:
+    """Passo 40: apaga SOMENTE os arquivos pesados da pasta de saída:
+    `audio.wav`, `quadros/` e `unificados/`. JSONs, clipes e o resto ficam."""
+    apagados = []
+    audio = pasta / "audio.wav"
+    if audio.exists():
+        audio.unlink()
+        apagados.append(audio)
+    for nome in ("quadros", "unificados"):
+        subpasta = pasta / nome
+        if subpasta.is_dir():
+            shutil.rmtree(subpasta)
+            apagados.append(subpasta)
+    return apagados
+
+
+def _escrever_resumo(caminho: Path, registros: list[dict]) -> None:
+    """Passo 40: grava `saida/resumo.txt` no fim do lote — tempo por etapa,
+    total de cortes e erros. Cada registro tem `nome`, `status`
+    (`concluido`/`pulado`/`erro`), `tempos` ({etapa: segundos}), `cortes` (int)
+    e `erro` (texto ou None)."""
+    concluidos = [r for r in registros if r["status"] == "concluido"]
+    pulados = [r for r in registros if r["status"] == "pulado"]
+    com_erro = [r for r in registros if r["status"] == "erro"]
+    linhas = [
+        f"Resumo do lote — {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}",
+        "",
+        f"Videos: {len(registros)} | concluidos: {len(concluidos)} | "
+        f"pulados: {len(pulados)} | com erro: {len(com_erro)}",
+        "",
+        "Tempo por etapa (soma de todos os videos):",
+    ]
+    totais: dict[str, float] = {}
+    for registro in registros:
+        for etapa, segundos in registro["tempos"].items():
+            totais[etapa] = totais.get(etapa, 0.0) + segundos
+    if totais:
+        for etapa in ETAPAS:
+            if etapa in totais:
+                linhas.append(f"  {etapa}: {totais[etapa]:.1f}s")
+    else:
+        linhas.append("  (nenhuma etapa rodou)")
+    linhas.append("")
+    linhas.append("Por video:")
+    for registro in registros:
+        detalhe = ", ".join(f"{e}={s:.1f}s" for e, s in registro["tempos"].items())
+        if not detalhe:
+            detalhe = "sem etapas"
+        linhas.append(f"  {registro['nome']} [{registro['status']}]: "
+                      f"{registro['cortes']} corte(s) — {detalhe}")
+    total_cortes = sum(r["cortes"] for r in registros)
+    linhas.append("")
+    linhas.append(f"Total de cortes: {total_cortes}")
+    linhas.append("")
+    linhas.append("Erros:")
+    if com_erro:
+        for registro in com_erro:
+            linhas.append(f"  {registro['nome']}: {registro['erro']}")
+    else:
+        linhas.append("  (nenhum)")
+    caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
 def _rodar_etapa(etapa: str, video: Path) -> None:
     """Passo 17: roda a etapa capturando stderr com utf-8; se falhar, mostra no
     terminal e grava em `saida/log.txt` o nome da etapa e as últimas 30 linhas
@@ -94,10 +170,15 @@ def _rodar_etapa(etapa: str, video: Path) -> None:
         if texto:
             print(texto)
         logging.error("etapa %s falhou em %s:\n%s", etapa, video, texto)
+        # Passo 40: quem captura sabe em qual etapa falhou.
+        erro.etapa = etapa
         raise
 
 
-def processar_video(video: Path, refazer: str | None = None) -> None:
+def processar_video(video: Path, refazer: str | None = None) -> dict:
+    """Roda as etapas pendentes de um vídeo e devolve as estatísticas do Passo 40:
+    `{"tempos": {etapa: segundos}, "cortes": int}`. Se alguma etapa falhar, o
+    erro ganha os atributos `etapa` e `tempos_parciais` antes de ser relançado."""
     pasta = pasta_do_video(video)
     progresso = ler_progresso(pasta)
 
@@ -121,24 +202,35 @@ def processar_video(video: Path, refazer: str | None = None) -> None:
         if caminho_concluido.exists():
             caminho_concluido.unlink()
 
-    for etapa in ETAPAS[inicio:]:
-        if progresso.get(etapa) == "concluido":
-            print(f"pulo {etapa} (progresso.json marca como concluido)")
-            continue
-        print(f"=== {etapa} ===")
-        if etapa == "selecionar" and (pasta / "cortes.json").exists():
-            # Passo 16: guarda os cortes antigos para herdar aprovações.
-            shutil.copy2(pasta / "cortes.json", pasta / "cortes_anterior.json")
-            # Passo 26: backup com data para não perder histórico entre refações.
-            carimbo = datetime.now().strftime("%Y%m%d_%H%M%S")
-            shutil.copy2(pasta / "cortes.json", pasta / f"cortes_{carimbo}.json")
-        _rodar_etapa(etapa, video)
-        if etapa == "selecionar" and (pasta / "cortes_anterior.json").exists():
-            _herdar_status(pasta)
-        marcar_progresso(pasta, etapa)
-        progresso[etapa] = "concluido"
+    tempos: dict[str, float] = {}
+    try:
+        for etapa in ETAPAS[inicio:]:
+            if progresso.get(etapa) == "concluido":
+                print(f"pulo {etapa} (progresso.json marca como concluido)")
+                continue
+            print(f"=== {etapa} ===")
+            if etapa == "selecionar" and (pasta / "cortes.json").exists():
+                # Passo 16: guarda os cortes antigos para herdar aprovações.
+                shutil.copy2(pasta / "cortes.json", pasta / "cortes_anterior.json")
+                # Passo 26: backup com data para não perder histórico entre refações.
+                carimbo = datetime.now().strftime("%Y%m%d_%H%M%S")
+                shutil.copy2(pasta / "cortes.json", pasta / f"cortes_{carimbo}.json")
+            # Passo 40: cronometra cada etapa para o resumo do lote.
+            t0 = time.monotonic()
+            _rodar_etapa(etapa, video)
+            tempos[etapa] = time.monotonic() - t0
+            if etapa == "selecionar" and (pasta / "cortes_anterior.json").exists():
+                _herdar_status(pasta)
+            marcar_progresso(pasta, etapa)
+            progresso[etapa] = "concluido"
+    except Exception as erro:
+        # Passo 40: as estatísticas parciais viajam com o erro para o resumo.
+        erro.tempos_parciais = tempos
+        raise
 
     (pasta / "concluido.txt").write_text("ok", encoding="utf-8")
+    # Passo 40: estatísticas para o `saida/resumo.txt` do fim do lote.
+    return {"tempos": tempos, "cortes": _contar_cortes(pasta)}
 
 
 def main() -> None:
@@ -151,8 +243,11 @@ def main() -> None:
             sys.exit(1)
         refazer = args[pos + 1]
         args = args[:pos] + args[pos + 2:]
+    # Passo 40: `--limpar` apaga só audio.wav, quadros/ e unificados/ e sai.
+    limpar = "--limpar" in args
+    args = [a for a in args if a != "--limpar"]
     if not args:
-        print("Uso: python main.py <video ou pasta> [--refazer ETAPA]")
+        print("Uso: python main.py <video ou pasta> [--refazer ETAPA] [--limpar]")
         sys.exit(1)
     if refazer is not None and refazer not in ETAPAS:
         print(f"Etapa desconhecida: {refazer}. Opções: {', '.join(ETAPAS)}")
@@ -172,6 +267,24 @@ def main() -> None:
         encoding="utf-8",
     )
 
+    if limpar:
+        # Passo 40: limpeza — apaga só os pesados, não processa nada.
+        if alvo.is_dir():
+            videos = sorted(v for v in alvo.iterdir() if v.suffix.lower() in EXTENSOES)
+            if not videos:
+                print(f"Nenhum vídeo em {alvo}")
+                sys.exit(1)
+            alvos = [pasta_do_video(v) for v in videos]
+        else:
+            alvos = [pasta_do_video(alvo)]
+        total = 0
+        for pasta in alvos:
+            for caminho in _limpar_pesados(pasta):
+                print(f"apagado: {caminho}")
+                total += 1
+        print(f"Limpeza concluída: {total} item(ns) apagado(s).")
+        return
+
     if alvo.is_dir():
         videos = sorted(v for v in alvo.iterdir() if v.suffix.lower() in EXTENSOES)
         if not videos:
@@ -185,21 +298,33 @@ def main() -> None:
             if refazer is None and (pasta / "concluido.txt").exists():
                 print(f"pulo {video.name} (concluido.txt existe)")
                 logging.info("pulado: %s (concluido.txt existe)", video)
-                pulados.append(video.name)
+                pulados.append({"nome": video.name, "status": "pulado",
+                                "tempos": {}, "cortes": _contar_cortes(pasta),
+                                "erro": None})
                 continue
             try:
-                processar_video(video, refazer)
-                concluidos.append(video.name)
+                estatisticas = processar_video(video, refazer)
+                concluidos.append({"nome": video.name, "status": "concluido",
+                                   "erro": None, **estatisticas})
             except Exception as erro:
                 # Um erro não pode parar os outros.
                 print(f"ERRO em {video.name}: {erro}")
                 logging.exception("erro ao processar %s", video)
-                com_erro.append(video.name)
+                # Passo 40: etapa e tempos parciais vieram com o erro.
+                etapa_falhou = getattr(erro, "etapa", "?")
+                com_erro.append({"nome": video.name, "status": "erro",
+                                 "tempos": getattr(erro, "tempos_parciais", {}),
+                                 "cortes": _contar_cortes(pasta),
+                                 "erro": f"etapa {etapa_falhou}: {erro}"})
         # Passo 25: resumo do lote.
         print(f"Resumo do lote: {len(concluidos)} concluído(s), "
               f"{len(pulados)} pulado(s), {len(com_erro)} com erro")
         if com_erro:
-            print("Com erro: " + ", ".join(com_erro))
+            print("Com erro: " + ", ".join(r["nome"] for r in com_erro))
+        # Passo 40: tempo por etapa, total de cortes e erros em saida/resumo.txt.
+        _escrever_resumo(Path("saida") / "resumo.txt",
+                         concluidos + pulados + com_erro)
+        print("Resumo gravado em saida/resumo.txt")
     else:
         processar_video(alvo, refazer)
 
