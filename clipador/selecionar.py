@@ -1,4 +1,4 @@
-"""Passos 5 e 18: escolhe os cortes (sem IA) e salva `cortes.json`."""
+"""Passos 5, 18 e 23: escolhe os cortes (sem IA) e salva `cortes.json`."""
 
 from pathlib import Path
 
@@ -27,12 +27,31 @@ def _sobreposicao(a: dict, b: dict) -> float:
     return max(0.0, min(a["fim"], b["fim"]) - max(a["inicio"], b["inicio"]))
 
 
-def selecionar(candidatos: list[dict], transcricao: dict, duracao: float) -> list[dict]:
+def _bonus_risada(corte: dict, eventos: list[dict] | None) -> float:
+    """Passo 23: bônus fixo quando há RISADA entre o `inicio` do candidato e
+    `fim + 3`. GRITO sozinho não dá bônus. Usa os tempos originais do candidato."""
+    if not eventos:
+        return 0.0
+    limite = corte["fim"] + 3
+    tem_risada = any(e["tipo"] == "RISADA" and corte["inicio"] <= e["inicio"] <= limite
+                     for e in eventos)
+    return config.BONUS_RISADA if tem_risada else 0.0
+
+
+def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
+               eventos: list[dict] | None = None) -> list[dict]:
     """Lógica pura de seleção, testável sem vídeo."""
     segmentos = transcricao["segmentos"]
 
     # 1. Nota mínima. Passo 18: trabalha com cópias, não altera a lista recebida.
-    filtrados = [dict(c) for c in candidatos if c["nota"] >= config.NOTA_MINIMA]
+    # Passo 23: o bônus de RISADA entra no filtro e na ordenação; o campo
+    # `nota` salvo continua o da IA (o bônus fica em `_bonus`, interno).
+    filtrados = []
+    for c in candidatos:
+        copia = dict(c)
+        copia["_bonus"] = _bonus_risada(c, eventos)
+        if copia["nota"] + copia["_bonus"] >= config.NOTA_MINIMA:
+            filtrados.append(copia)
 
     # 2 e 3. Folga e ajuste às bordas de fala.
     for corte in filtrados:
@@ -51,8 +70,8 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float) -> lis
 
     filtrados = [c for c in filtrados if c["inicio"] is not None]
 
-    # 4. Ordena por nota, da maior para a menor.
-    filtrados.sort(key=lambda c: c["nota"], reverse=True)
+    # 4. Ordena pela nota efetiva (nota da IA + bônus de risada), da maior para a menor.
+    filtrados.sort(key=lambda c: c["nota"] + c["_bonus"], reverse=True)
 
     # 5. Aceita só se a sobreposição com todos os já aceitos for <= 0.5 do menor.
     aceitos = []
@@ -94,7 +113,11 @@ def executar(video: Path, pasta: Path) -> None:
     candidatos = ler_json(pasta / "candidatos.json")
     duracao = transcricao["duracao"]
 
-    cortes = selecionar(candidatos, transcricao, duracao)
+    # Passo 23: usa eventos.json quando existir (para o bônus de RISADA).
+    caminho_eventos = pasta / "eventos.json"
+    eventos = ler_json(caminho_eventos) if caminho_eventos.exists() else None
+
+    cortes = selecionar(candidatos, transcricao, duracao, eventos)
     salvar_json(pasta / "cortes.json", cortes)
 
     for corte in cortes:
