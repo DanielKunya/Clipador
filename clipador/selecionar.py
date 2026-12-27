@@ -1,9 +1,12 @@
-"""Passos 5, 18 e 23: escolhe os cortes (sem IA) e salva `cortes.json`."""
+"""Passos 5, 18, 23 e 31: escolhe os cortes (sem IA) e salva `cortes.json`."""
 
 from pathlib import Path
 
 import config
 from clipador.util import cli, ler_json, salvar_json
+
+# Passo 31: distância máxima (em segundos) para procurar a pausa entre palavras.
+DISTANCIA_PAUSA_MAXIMA = 3.0
 
 
 def _hhmmss(segundos: float) -> str:
@@ -21,6 +24,37 @@ def _ajustar_borda(tempo: float, segmentos: list[dict], borda: str) -> float:
         if seg["inicio"] < tempo < seg["fim"]:
             return seg["inicio"] if borda == "inicio" else seg["fim"]
     return tempo
+
+
+def _pausa_mais_proxima(tempo: float, segmentos: list[dict]):
+    """Passo 31: ponto médio da pausa entre palavras mais próxima de `tempo`.
+    Pausa é o intervalo entre o fim de uma fala e o começo da seguinte, com
+    pelo menos `config.PAUSA_MINIMA` segundos. Só vale pausa a até
+    `DISTANCIA_PAUSA_MAXIMA` (3 s) de distância; sem pausa perto, devolve None."""
+    melhor = None
+    melhor_distancia = DISTANCIA_PAUSA_MAXIMA + 1
+    for anterior, proximo in zip(segmentos, segmentos[1:]):
+        if proximo["inicio"] - anterior["fim"] < config.PAUSA_MINIMA:
+            continue  # intervalo curto demais para ser pausa
+        meio = (anterior["fim"] + proximo["inicio"]) / 2
+        distancia = abs(tempo - meio)
+        if distancia <= DISTANCIA_PAUSA_MAXIMA and distancia < melhor_distancia:
+            melhor = meio
+            melhor_distancia = distancia
+    return melhor
+
+
+def _extender_risada(fim: float, eventos: list[dict] | None, duracao: float) -> float:
+    """Passo 31: se uma RISADA começa antes de `fim` e termina depois, estende
+    o corte até o fim dela + `config.RISADA_DEPOIS`, sem passar da duração do
+    vídeo. Sem risada atravessando, devolve o `fim` inalterado."""
+    if not eventos:
+        return fim
+    novo_fim = fim
+    for ev in eventos:
+        if ev["tipo"] == "RISADA" and ev["inicio"] < fim < ev["fim"]:
+            novo_fim = max(novo_fim, ev["fim"] + config.RISADA_DEPOIS)
+    return min(novo_fim, duracao)
 
 
 def _sobreposicao(a: dict, b: dict) -> float:
@@ -57,8 +91,18 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
     for corte in filtrados:
         corte["inicio"] = max(0.0, corte["inicio"] - config.FOLGA_ANTES)
         corte["fim"] = min(duracao, corte["fim"] + config.FOLGA_DEPOIS)
+        # Passo 31: move para a pausa entre palavras mais próxima (até 3 s).
+        pausa = _pausa_mais_proxima(corte["inicio"], segmentos)
+        if pausa is not None:
+            corte["inicio"] = pausa
+        pausa = _pausa_mais_proxima(corte["fim"], segmentos)
+        if pausa is not None:
+            corte["fim"] = pausa
         corte["inicio"] = _ajustar_borda(corte["inicio"], segmentos, "inicio")
         corte["fim"] = _ajustar_borda(corte["fim"], segmentos, "fim")
+        # Passo 31: estende o fim para incluir RISADA que começa antes do
+        # corte e termina depois dele.
+        corte["fim"] = _extender_risada(corte["fim"], eventos, duracao)
         # Passo 18: garante 0 <= inicio < fim <= duracao; se passar de
         # CORTE_MAXIMO, encurta pelo início (preserva o desfecho).
         corte["inicio"] = max(0.0, min(corte["inicio"], duracao))

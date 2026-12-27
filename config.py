@@ -11,3 +11,6 @@ CORTE_MAXIMO = 75
 BONUS_RISADA = 1.0
 GRITO_DURACAO_MINIMA = 0.4
 GRITO_UNIR_SEGUNDOS = 0.2
+# Passo 31: pausas entre palavras (cortar nelas) e cauda depois da RISADA.
+PAUSA_MINIMA = 0.4      # intervalo menor que isso não conta como pausa
+RISADA_DEPOIS = 1.0     # segundos a mais depois do fim da RISADA

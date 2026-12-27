@@ -1,7 +1,8 @@
-"""Testes dos Passos 5, 18 e 23: folga, repetição, nota baixa, limites e bônus de risada."""
+"""Testes dos Passos 5, 18, 23 e 31: folga, repetição, nota baixa, limites,
+bônus de risada, cortes em pausas e cauda depois da RISADA."""
 
 import config
-from clipador.selecionar import selecionar
+from clipador.selecionar import _extender_risada, _pausa_mais_proxima, selecionar
 
 TRANSCRICAO = {
     "duracao": 1000.0,
@@ -123,3 +124,89 @@ def test_risada_ordena_acima_de_nota_maior():
     # O da nota efetiva maior (8.5 + bônus = 9.5) é aceito primeiro.
     assert cortes[0]["motivo"] == "com risada"
     assert cortes[0]["nota"] == 8.5
+
+
+# --- Passo 31: pausas entre palavras e cauda da RISADA ---
+
+# Pausas: 20->21 (meio 20.5, tem 1 s) e 30->60 (meio 45, tem 30 s).
+TRANSCRICAO_PAUSA = {
+    "duracao": 1000.0,
+    "segmentos": [
+        {"inicio": 10.0, "fim": 20.0, "texto": "fala um"},
+        {"inicio": 21.0, "fim": 30.0, "texto": "fala dois"},
+        {"inicio": 60.0, "fim": 70.0, "texto": "fala três"},
+    ],
+}
+
+
+def test_pausa_mais_proxima_encontra_o_meio_do_intervalo():
+    segmentos = TRANSCRICAO_PAUSA["segmentos"]
+    assert _pausa_mais_proxima(21.0, segmentos) == 20.5
+    assert _pausa_mais_proxima(44.0, segmentos) == 45.0
+
+
+def test_pausa_longe_devolve_none():
+    segmentos = TRANSCRICAO_PAUSA["segmentos"]
+    # 95 está a mais de 3 s das pausas (meios 20.5 e 45).
+    assert _pausa_mais_proxima(95.0, segmentos) is None
+
+
+def test_pausa_menor_que_pausa_minima_nao_conta():
+    segmentos = [
+        {"inicio": 0.0, "fim": 10.0, "texto": "a"},
+        {"inicio": 10.2, "fim": 20.0, "texto": "b"},  # pausa de 0.2 s < 0.4
+    ]
+    assert _pausa_mais_proxima(10.1, segmentos) is None
+
+
+def test_inicio_do_corte_vira_pausa():
+    # Candidato 26-28: com folga vira 21-31; 21 está a 0.5 s da pausa 20.5.
+    candidatos = [{"inicio": 26.0, "fim": 28.0, "nota": 9, "motivo": "perto da pausa"}]
+    cortes = selecionar(candidatos, TRANSCRICAO_PAUSA, 1000.0)
+    assert len(cortes) == 1
+    assert cortes[0]["inicio"] == 20.5
+
+
+def test_risada_que_atravessa_o_fim_estende_o_corte():
+    # Candidato 14-18 com folga vira 9-21; RISADA 20.5-23 atravessa o fim.
+    candidatos = [{"inicio": 14.0, "fim": 18.0, "nota": 9, "motivo": "risada no fim"}]
+    risada = [{"inicio": 20.5, "fim": 23.0, "tipo": "RISADA"}]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0, risada)
+    assert len(cortes) == 1
+    # Estende até 23 + RISADA_DEPOIS (1.0) = 24.
+    assert cortes[0]["fim"] == 24.0
+    assert cortes[0]["inicio"] == 9.0
+
+
+def test_extensao_da_risada_respeita_corte_maximo():
+    candidatos = [{"inicio": 10.0, "fim": 80.0, "nota": 9, "motivo": "longo"}]
+    risada = [{"inicio": 82.0, "fim": 86.0, "tipo": "RISADA"}]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0, risada)
+    assert len(cortes) == 1
+    # fim 83 + cauda = 87; duração 82 > CORTE_MAXIMO, encurta pelo início.
+    assert cortes[0]["fim"] == 87.0
+    assert cortes[0]["fim"] - cortes[0]["inicio"] == config.CORTE_MAXIMO
+
+
+def test_extensao_da_risada_nao_passa_da_duracao():
+    transcricao = {"duracao": 100.0, "segmentos": [{"inicio": 10.0, "fim": 20.0,
+                                                    "texto": "a"}]}
+    candidatos = [{"inicio": 88.0, "fim": 94.0, "nota": 9, "motivo": "quase o fim"}]
+    risada = [{"inicio": 96.0, "fim": 101.0, "tipo": "RISADA"}]
+    cortes = selecionar(candidatos, transcricao, 100.0, risada)
+    assert len(cortes) == 1
+    # 101 + 1.0 = 102, aparado na duração do vídeo.
+    assert cortes[0]["fim"] == 100.0
+
+
+def test_extender_risada_sozinha():
+    assert _extender_risada(50.0, None, 1000.0) == 50.0
+    assert _extender_risada(50.0, [], 1000.0) == 50.0
+    # GRITO atravessando não estende (só RISADA).
+    grito = [{"inicio": 49.0, "fim": 52.0, "tipo": "GRITO"}]
+    assert _extender_risada(50.0, grito, 1000.0) == 50.0
+    # RISADA totalmente antes do fim não estende.
+    risada_antes = [{"inicio": 40.0, "fim": 45.0, "tipo": "RISADA"}]
+    assert _extender_risada(50.0, risada_antes, 1000.0) == 50.0
+    risada = [{"inicio": 49.0, "fim": 52.0, "tipo": "RISADA"}]
+    assert _extender_risada(50.0, risada, 1000.0) == 53.0
