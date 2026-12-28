@@ -21,9 +21,10 @@ MOTIVOS_DESCARTE = ["sem graça", "começa tarde", "termina cedo",
 CONTEXTO_PREVIEW = 10.0
 
 # Passo 37: JS instalado no carregamento da página para os atalhos de teclado
-# A (aprovar) e D (descartar). Clica nos botões escondidos
-# #atalho-aprovar / #atalho-descartar, que disparam os mesmos handlers dos
-# botões visíveis. Ignora teclas digitadas em campos de texto.
+# A (aprovar) e D (descartar). Passo 43: os elem_ids ficam nos PRÓPRIOS botões
+# visíveis "Aprovar" e "Descartar" (botão com visible=False não existe na
+# página, então o atalho não clicava em nada). Ignora teclas digitadas em
+# campos de texto.
 ATALHOS_JS = """
 () => {
   if (window.__clipadorAtalhos) return;
@@ -426,11 +427,12 @@ def executar(video: Path, pasta: Path) -> None:
                     campo_manual_motivo = gr.Textbox(value="", label="Manual: motivo")
 
         with gr.Row():
-            botao_aprovar = gr.Button("Aprovar")
+            # Passo 43: os elem_ids dos atalhos A/D ficam nos botões visíveis.
+            botao_aprovar = gr.Button("Aprovar", elem_id="atalho-aprovar")
             # Passo 29: motivo exigido (ou escolhido) ao descartar.
             motivo_descarte = gr.Dropdown(choices=MOTIVOS_DESCARTE, value=None,
                                           label="Motivo do descarte")
-            botao_descartar = gr.Button("Descartar")
+            botao_descartar = gr.Button("Descartar", elem_id="atalho-descartar")
             botao_refazer = gr.Button("Refazer clipe")
             botao_manual = gr.Button("Adicionar corte manual")
             botao_salvar_texto = gr.Button("Salvar texto")
@@ -438,12 +440,6 @@ def executar(video: Path, pasta: Path) -> None:
             botao_compilado = gr.Button("Gerar compilado")
             # Passo 37: assistir o trecho com 10s de contexto antes e depois.
             botao_preview = gr.Button("Assistir 10s antes e depois")
-            # Passo 37: botões escondidos acionados pelos atalhos A e D do
-            # teclado (o JS em demo.load abaixo clica neles).
-            botao_aprovar_tecla = gr.Button("A", visible=False,
-                                            elem_id="atalho-aprovar")
-            botao_descartar_tecla = gr.Button("D", visible=False,
-                                              elem_id="atalho-descartar")
 
         saidas = [lista, miniatura, player, info, falas, campo_inicio, campo_fim,
                   contador]
@@ -465,11 +461,9 @@ def executar(video: Path, pasta: Path) -> None:
             componente.change(filtrar, inputs=filtros, outputs=saidas)
         # Passo 37: prévia com 10s de contexto antes e depois do trecho.
         botao_preview.click(assistir, inputs=lista, outputs=player_preview)
-        # Passo 37: atalhos A (aprovar) e D (descartar) do teclado, pelos
-        # botões escondidos com o mesmo handler dos botões visíveis.
-        botao_aprovar_tecla.click(aprovar, inputs=lista, outputs=saidas)
-        botao_descartar_tecla.click(descartar, inputs=[lista, motivo_descarte],
-                                    outputs=saidas)
+        # Passo 37: atalhos A (aprovar) e D (descartar) do teclado; o JS em
+        # demo.load clica nos botões visíveis, que carregam os elem_ids
+        # #atalho-aprovar / #atalho-descartar (Passo 43).
         demo.load(None, js=ATALHOS_JS)
 
     demo.launch(inbrowser=True)  # sem share=True; Passo 42: abre o navegador
