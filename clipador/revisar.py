@@ -1,4 +1,4 @@
-"""Passos 8, 19, 20, 24, 29, 36, 37, 50, 51, 53 e 54: tela de revisão completa
+"""Passos 8, 19, 20, 24, 29, 36, 37, 50, 51, 53, 54 e 55: tela de revisão completa
 dos cortes com Gradio. Salva status e tempos em cortes.json na hora.
 Passo 50: o radio "Tipo" (engraçado/interessante) vem preenchido com a
 categoria da IA, e Aprovar salva o tipo escolhido.
@@ -11,9 +11,11 @@ Passo 54: campos Título/Descrição/Tags com botão Copiar; "Salvar publicaçã
 grava os textos e marca `textos_editados`; "Gerar textos" pede à IA (avisa se
 o Ollama estiver fechado); ambos gravam `clipes/corte_XXX.txt`."""
 
+import os
 import re
 import subprocess
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -575,6 +577,12 @@ def executar(video: Path, pasta: Path) -> None:
             return
         gr.Info("Compilado gerado.")
 
+    def fechar_revisao():
+        """Passo 55: fecha esta tela de revisão. O app percebe que o processo
+        morreu e permite abrir a revisão de novo quando quiser."""
+        gr.Info("Fechando a revisão...")
+        threading.Timer(1.0, lambda: os._exit(0)).start()
+
     # Passo 37: estado inicial dos filtros (todos os cortes visíveis, sem
     # filtro de nota, sem ordenação).
     indices_iniciais = _indices_visiveis(cortes, "todos", 0, False)
@@ -665,6 +673,8 @@ def executar(video: Path, pasta: Path) -> None:
             botao_compilado = gr.Button("Gerar compilado")
             # Passo 37: assistir o trecho com 10s de contexto antes e depois.
             botao_preview = gr.Button("Assistir 10s antes e depois")
+            # Passo 55: fecha esta tela de revisão sem precisar do terminal.
+            botao_fechar = gr.Button("Fechar revisão")
 
         saidas = [lista, miniatura, player, info, campo_tipo, falas, campo_inicio,
                   campo_fim, contador, motivo_descarte, campo_motivo_texto,
@@ -701,6 +711,8 @@ def executar(video: Path, pasta: Path) -> None:
             componente.change(filtrar, inputs=filtros, outputs=saidas)
         # Passo 37: prévia com 10s de contexto antes e depois do trecho.
         botao_preview.click(assistir, inputs=lista, outputs=player_preview)
+        # Passo 55: fecha a tela de revisão.
+        botao_fechar.click(fechar_revisao, inputs=None, outputs=None)
         # Passo 37: atalhos A (aprovar) e D (descartar) do teclado; o JS em
         # demo.load clica nos botões visíveis, que carregam os elem_ids
         # #atalho-aprovar / #atalho-descartar (Passo 43).

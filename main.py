@@ -219,28 +219,35 @@ def _escrever_resumo(caminho: Path, registros: list[dict]) -> None:
 def _rodar_etapa(etapa: str, video: Path) -> None:
     """Passo 17: roda a etapa capturando stderr com utf-8; se falhar, mostra no
     terminal e grava em `saida/log.txt` o nome da etapa e as últimas 30 linhas
-    do erro (vale para pasta inteira e para vídeo único)."""
+    do erro (vale para pasta inteira e para vídeo único).
+    Passo 55: usa `Popen` e repassa o stderr ao terminal linha a linha (o que
+    antes era jogado fora enquanto a etapa durava); as últimas 30 linhas ficam
+    guardadas para o caso de erro."""
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    try:
-        subprocess.run(
-            [sys.executable, "-m", f"clipador.{etapa}", str(video)],
-            check=True,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-        )
-    except subprocess.CalledProcessError as erro:
-        ultimas = (erro.stderr or "").splitlines()[-30:]
-        texto = "\n".join(ultimas)
+    cmd = [sys.executable, "-m", f"clipador.{etapa}", str(video)]
+    processo = subprocess.Popen(
+        cmd,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
+    ultimas: list[str] = []
+    if processo.stderr is not None:
+        for linha in processo.stderr:
+            print(linha, end="")
+            ultimas.append(linha)
+            ultimas = ultimas[-30:]
+    codigo = processo.wait()
+    if codigo != 0:
+        texto = "".join(ultimas)
         print(f"ERRO na etapa {etapa} de {video.name}:")
-        if texto:
-            print(texto)
         logging.error("etapa %s falhou em %s:\n%s", etapa, video, texto)
+        erro = subprocess.CalledProcessError(codigo, cmd, stderr=texto)
         # Passo 40: quem captura sabe em qual etapa falhou.
         erro.etapa = etapa
-        raise
+        raise erro
 
 
 def processar_video(video: Path, refazer: str | None = None) -> dict:

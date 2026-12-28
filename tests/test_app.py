@@ -79,8 +79,10 @@ def test_texto_etapa_concluido(tmp_path, monkeypatch):
 
 def test_processar_sem_video_nao_roda_nada():
     # Generator sem subprocesso: só avisa que precisa escolher um vídeo.
+    # Passo 55: três caixas (simples, crua, etapa) — sem subprocesso a crua é
+    # vazia e as duas primeiras repetem o aviso.
     saidas = list(_processar(None))
-    assert saidas == [("Escolha um vídeo primeiro.",
+    assert saidas == [("Escolha um vídeo primeiro.", "",
                        "Escolha um vídeo primeiro.")]
 
 
@@ -122,6 +124,7 @@ def test_processar_marca_o_video_e_libera_no_fim(tmp_path, monkeypatch):
     class FakeProcesso:
         def __init__(self):
             self.stdout = iter(["ok\n"])
+            self.pid = 4242  # Passo 55: o app guarda o pid para o Encerrar.
 
         def wait(self):
             return 0
@@ -152,3 +155,122 @@ def test_processar_libera_o_video_se_popen_falhar(tmp_path, monkeypatch):
         list(app._processar(str(video)))
     # O `finally` remove o vídeo mesmo quando o Popen falha.
     assert chave not in app._PROCESSANDO
+
+
+# --- Passo 55: log simples + completo e botão Encerrar ----------------------
+
+def test_linha_simples_filtra_detalhes_tecnicos():
+    from clipador.app import _linha_simples
+    assert _linha_simples("=== audio ===") == "Rodando etapa: audio."
+    assert _linha_simples("pulo audio (progresso.json marca como concluido)"
+                          ).startswith("Etapa 'audio'")
+    assert _linha_simples("ERRO na etapa audio de clip.mp4:").startswith("ERRO")
+    assert _linha_simples("Abra o Ollama e tente de novo.") is not None
+    # Detalhe técnico (traceback, caminho de arquivo, linha solta) fica fora.
+    assert _linha_simples('  File "clipador/audio.py", line 10') is None
+    assert _linha_simples("frame=  100 fps= 30 q=28.0") is None
+    assert _linha_simples("") is None
+
+
+def test_processar_grava_log_completo_e_caixa_simples(tmp_path, monkeypatch):
+    import clipador.app as app
+    monkeypatch.chdir(tmp_path)
+    video = _video_fake(tmp_path)
+
+    class FakeProcesso:
+        def __init__(self):
+            self.stdout = iter(["=== audio ===\n",
+                                "linha tecnica do ffmpeg\n",
+                                "ERRO na etapa audio de clip.mp4:\n"])
+            self.pid = 1
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr(app.subprocess, "Popen",
+                        lambda *a, **k: FakeProcesso())
+    saidas = list(app._processar(str(video)))
+    simples, cru, _etapa = saidas[-1]
+    # Caixa simples: só etapas e erros, em linguagem simples.
+    assert "Rodando etapa: audio." in simples
+    assert "linha tecnica" not in simples
+    assert "ERRO: main.py terminou com código 1." in simples
+    # Caixa crua: tudo que o main.py imprimiu.
+    assert "linha tecnica do ffmpeg" in cru
+    # Log completo gravado em saida/<video>/processamento.log.
+    caminho_log = tmp_path / "saida" / "clip" / "processamento.log"
+    assert caminho_log.exists()
+    assert "linha tecnica do ffmpeg" in caminho_log.read_text(encoding="utf-8")
+    # O pid do processo fica registrado enquanto processa e some no fim.
+    assert not app._PROCESSANDO_PIDS
+
+
+def test_confirmar_encerrar_pede_confirmacao_so_com_processamento(monkeypatch):
+    import clipador.app as app
+    # Sem processamento: encerra direto, sem aviso de confirmação.
+    encerrados = []
+    monkeypatch.setattr(app, "_encerrar", lambda: encerrados.append(True))
+    app._PROCESSANDO.clear()
+    app._ENCERRAR_CONFIRMADO = False
+    msg = app._confirmar_encerrar()
+    assert encerrados == [True]
+    assert msg == ""
+    # Com processamento: o primeiro clique só pede confirmação...
+    app._PROCESSANDO.add("algum/video.mp4")
+    app._ENCERRAR_CONFIRMADO = False
+    try:
+        msg = app._confirmar_encerrar()
+        assert encerrados == [True]          # ainda não encadou
+        assert "de novo" in msg              # pede a confirmação
+        assert app._ENCERRAR_CONFIRMADO is True
+        # ...e o segundo clique encerra de verdade.
+        app._confirmar_encerrar()
+        assert encerrados == [True, True]
+    finally:
+        app._PROCESSANDO.discard("algum/video.mp4")
+        app._ENCERRAR_CONFIRMADO = False
+
+
+def test_encerrar_mata_processos_filhos_e_age_com_atraso(monkeypatch):
+    import types
+    import clipador.app as app
+
+    chamados_taskkill = []
+    timers = []
+    saidas = []
+
+    def falso_run(cmd, **kwargs):
+        chamados_taskkill.append(cmd)
+
+    class FalsoTimer:
+        def __init__(self, intervalo, funcao):
+            timers.append((intervalo, funcao))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(app.subprocess, "run", falso_run)
+    monkeypatch.setattr(app.threading, "Timer", FalsoTimer)
+    monkeypatch.setattr(app.os, "_exit", lambda codigo: saidas.append(codigo))
+    # Processamento em andamento + revisão aberta: os dois devem ser mortos.
+    processo_revisao = types.SimpleNamespace(pid=777)
+    app._PROCESSANDO.add("a.mp4")
+    app._PROCESSANDO_PIDS["a.mp4"] = 111
+    app._REVISOES_ABERTAS["b.mp4"] = (processo_revisao, 7869)
+    try:
+        app._encerrar()
+    finally:
+        app._PROCESSANDO.discard("a.mp4")
+        app._PROCESSANDO_PIDS.pop("a.mp4", None)
+        app._REVISOES_ABERTAS.pop("b.mp4", None)
+    pids_mortos = sorted(int(cmd[2]) for cmd in chamados_taskkill)
+    assert pids_mortos == [111, 777]
+    for cmd in chamados_taskkill:
+        assert cmd[:2] == ["taskkill", "/PID"]
+        assert cmd[3:] == ["/T", "/F"]
+    # Sai com 1 s de atraso (o lambda chama os._exit(0)).
+    assert len(timers) == 1
+    intervalo, funcao = timers[0]
+    assert intervalo == 1.0
+    funcao()
+    assert saidas == [0]

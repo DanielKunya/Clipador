@@ -11,4 +11,5 @@ if exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" -m pip install -r requirements.txt
     ".venv\Scripts\python.exe" -m clipador.app
 )
-pause
+rem Passo 55: só pausa se o app terminou com erro (fechar a janela senão).
+if errorlevel 1 pause
