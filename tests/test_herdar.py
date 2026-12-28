@@ -104,3 +104,103 @@ def test_ids_renumerados_por_inicio(tmp_path):
     resultado = ler_json(tmp_path / "cortes.json")
     assert [c["inicio"] for c in resultado] == [100.0, 200.0, 300.0, 500.0]
     assert [c["id"] for c in resultado] == [1, 2, 3, 4]
+
+
+# --- Passo 52 -------------------------------------------------------------
+
+def test_manual_e_sempre_copiado_mesmo_sem_avaliacao(tmp_path):
+    # Manual pendente: não casa com nada e ainda assim é sempre copiado.
+    velho = _corte(1, 500.0, 510.0, status="pendente", origem="manual")
+    novo = _corte(1, 100.0, 110.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    assert len(resultado) == 2
+    manual = [c for c in resultado if c.get("origem") == "manual"]
+    assert len(manual) == 1
+    assert manual[0]["inicio"] == 500.0
+
+
+def test_novo_sobre_manual_aprovado_e_removido(tmp_path):
+    # Novo sobrepõe 8 de 8 segundos (100%) do manual aprovado: sai da lista.
+    velho = _corte(1, 100.0, 110.0, status="aprovado", origem="manual")
+    novo = _corte(1, 101.0, 109.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    assert len(resultado) == 1
+    assert resultado[0].get("origem") == "manual"
+    assert resultado[0]["inicio"] == 100.0
+
+
+def test_manual_descartado_nao_apaga_novo_e_continua_na_lista(tmp_path):
+    # Manual DESCARTADO não remove o novo (só remove se for aprovado).
+    velho = _corte(1, 100.0, 110.0, status="descartado", origem="manual")
+    novo = _corte(1, 105.0, 115.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    assert len(resultado) == 2
+    assert any(c.get("origem") == "manual" for c in resultado)
+    assert any(c["inicio"] == 105.0 for c in resultado)
+
+
+def test_manual_nao_casa_e_nao_transfere_status(tmp_path):
+    # Manual NÃO entra no casamento: com sobreposição de 40% (4s de 10s) o
+    # novo não é removido e também não herda o status do manual.
+    velho = _corte(1, 100.0, 110.0, status="aprovado", origem="manual",
+                   motivo="engraçado demais")
+    novo = _corte(1, 106.0, 116.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    assert len(resultado) == 2
+    novo_final = [c for c in resultado if c.get("origem") != "manual"][0]
+    assert novo_final["status"] == "pendente"
+
+
+def test_herda_categoria_motivo_e_textos_editados(tmp_path):
+    velho = _corte(1, 100.0, 110.0, status="descartado",
+                   categoria="interessante", motivo_descarte="longo",
+                   motivo_texto="demorou demais", inicio_ia=99.0, fim_ia=111.0,
+                   textos_editados=True, titulo="Título bom",
+                   descricao="Descrição boa", tags=["a", "b"])
+    novo = _corte(1, 101.0, 109.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    assert len(resultado) == 1
+    corte = resultado[0]
+    assert corte["categoria"] == "interessante"
+    assert corte["motivo_descarte"] == "longo"
+    assert corte["motivo_texto"] == "demorou demais"
+    assert corte["inicio_ia"] == 99.0
+    assert corte["fim_ia"] == 111.0
+    assert corte["textos_editados"] is True
+    assert corte["titulo"] == "Título bom"
+    assert corte["descricao"] == "Descrição boa"
+    assert corte["tags"] == ["a", "b"]
+
+
+def test_sem_textos_editados_nao_hera_textos(tmp_path):
+    velho = _corte(1, 100.0, 110.0, status="aprovado", categoria="engracado")
+    novo = _corte(1, 101.0, 109.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    assert len(resultado) == 1
+    corte = resultado[0]
+    assert corte["categoria"] == "engracado"
+    assert "textos_editados" not in corte

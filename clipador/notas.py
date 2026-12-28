@@ -1,4 +1,4 @@
-"""Passos 4, 19, 30, 35 e 50: a IA dá notas para os trechos e salva `candidatos.json`.
+"""Passos 4, 19, 30, 35, 50 e 52: a IA dá notas para os trechos e salva `candidatos.json`.
 
 Passo 30: as linhas do bloco são numeradas (`L1 texto`, `L2 *RISADA*`) e a IA
 devolve `linha_inicio`/`linha_fim` (inteiros); o Python converte para segundos.
@@ -123,37 +123,56 @@ def _falas_de(corte: dict, transcricao: dict | None) -> str:
     return texto[:200]
 
 
-def _exemplos_humor() -> str:
-    """Passo 14: lê `saida/*/cortes.json` e monta exemplos do humor do usuário."""
+def _exemplos_humor(pasta_atual: Path | None = None) -> str:
+    """Passo 14: lê `saida/*/cortes.json` e monta exemplos do humor do usuário.
+
+    Passo 52: o vídeo que está sendo processado (`pasta_atual`) é ignorado e
+    os exemplos são separados por categoria ("engracado" e "interessante")."""
     aprovados, descartados = [], []
     for caminho in sorted(Path("saida").glob("*/cortes.json")):
+        # Passo 52: não usa os cortes do próprio vídeo que está sendo processado.
+        if pasta_atual is not None:
+            try:
+                if caminho.parent.resolve() == Path(pasta_atual).resolve():
+                    continue
+            except OSError:
+                pass
         caminho_transcricao = caminho.parent / "transcricao.json"
         transcricao = ler_json(caminho_transcricao) if caminho_transcricao.exists() else None
         try:
             for corte in ler_json(caminho):
                 if corte.get("status") == "aprovado":
-                    aprovados.append((corte, transcricao))
+                    aprovados.append((corte.get("categoria", "engracado"), corte, transcricao))
                 elif corte.get("status") == "descartado":
-                    descartados.append((corte, transcricao))
+                    descartados.append((corte.get("categoria", "engracado"), corte, transcricao))
         except Exception as erro:
             print(f"AVISO: não consegui ler {caminho}: {erro}")
     if not aprovados and not descartados:
         return ""
 
     partes = []
-    if aprovados:
-        partes.append("O usuário GOSTOU de:")
-        # Passo 19: os 5 mais recentes de cada tipo (sem avaliado_em, vem primeiro).
-        recentes = sorted(aprovados, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
-        for corte, transcricao in recentes:
-            falas = _falas_de(corte, transcricao)
-            partes.append(f"- {corte['motivo']} Falas: {falas}")
-    if descartados:
-        partes.append("O usuário NÃO GOSTOU de:")
-        recentes = sorted(descartados, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
-        for corte, transcricao in recentes:
-            falas = _falas_de(corte, transcricao)
-            partes.append(f"- {corte['motivo']} Falas: {falas}")
+    # Passo 52: um bloco por categoria, sem misturar engracado e interessante.
+    for categoria in ("engracado", "interessante"):
+        do_tipo = [(corte, transcricao)
+                   for (cat, corte, transcricao) in aprovados if cat == categoria]
+        nao_do_tipo = [(corte, transcricao)
+                       for (cat, corte, transcricao) in descartados if cat == categoria]
+        if not do_tipo and not nao_do_tipo:
+            continue
+        partes.append(f"Exemplos de trechos {categoria}:")
+        if do_tipo:
+            partes.append("O usuário GOSTOU de:")
+            # Passo 19: os 5 mais recentes de cada tipo (sem avaliado_em, vem primeiro).
+            recentes = sorted(do_tipo, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
+            for corte, transcricao in recentes:
+                falas = _falas_de(corte, transcricao)
+                partes.append(f"- {corte['motivo']} Falas: {falas}")
+        if nao_do_tipo:
+            partes.append("O usuário NÃO GOSTOU de:")
+            recentes = sorted(nao_do_tipo, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
+            for corte, transcricao in recentes:
+                falas = _falas_de(corte, transcricao)
+                partes.append(f"- {corte['motivo']} Falas: {falas}")
     return "\n".join(partes)
 
 
@@ -163,8 +182,9 @@ def executar(video: Path, pasta: Path) -> None:
     eventos = ler_json(caminho_eventos) if caminho_eventos.exists() else []
 
     # Passo 14: acrescenta os exemplos do humor do usuário ao prompt, se existirem.
+    # Passo 52: ignora a pasta do próprio vídeo que está sendo processado.
     prompt = PROMPT
-    exemplos = _exemplos_humor()
+    exemplos = _exemplos_humor(pasta)
     if exemplos:
         prompt = PROMPT + "\n" + exemplos
 

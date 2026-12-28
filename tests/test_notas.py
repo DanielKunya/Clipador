@@ -13,6 +13,7 @@ pytest.importorskip("pydantic")
 from clipador.notas import (
     Trecho,
     _converter_linhas,
+    _exemplos_humor,
     _linhas_do_bloco,
     _validar,
 )
@@ -114,3 +115,63 @@ def test_validar_usa_limites_das_linhas_enviadas():
     # usa esses limites, não os do bloco.
     assert _validar(8.0, 22.0, 8, 5.0, 25.0) is True
     assert _validar(4.0, 22.0, 8, 5.0, 25.0) is False  # antes da primeira linha
+
+
+# --- Passo 52: exemplos de humor -------------------------------------------
+
+def _salvar_cortes(pasta, cortes):
+    from clipador.util import salvar_json
+    pasta.mkdir(parents=True, exist_ok=True)
+    salvar_json(pasta / "cortes.json", cortes)
+
+
+def test_exemplos_humor_ignora_o_video_atual(tmp_path, monkeypatch):
+    # Passo 52: a pasta do vídeo em processamento não entra nos exemplos.
+    monkeypatch.chdir(tmp_path)
+    _salvar_cortes(tmp_path / "saida" / "outro", [
+        {"status": "aprovado", "motivo": "motivo-antigo", "categoria": "engracado",
+         "inicio": 0.0, "fim": 5.0},
+    ])
+    _salvar_cortes(tmp_path / "saida" / "atual", [
+        {"status": "aprovado", "motivo": "motivo-do-video-atual",
+         "categoria": "engracado", "inicio": 0.0, "fim": 5.0},
+    ])
+
+    texto = _exemplos_humor(tmp_path / "saida" / "atual")
+
+    assert "motivo-do-video-atual" not in texto
+    assert "motivo-antigo" in texto
+
+
+def test_exemplos_humor_separa_por_categoria(tmp_path, monkeypatch):
+    # Passo 52: cada categoria tem seu próprio bloco de exemplos.
+    monkeypatch.chdir(tmp_path)
+    _salvar_cortes(tmp_path / "saida" / "outro", [
+        {"status": "aprovado", "motivo": "motivo-engracado", "categoria": "engracado",
+         "inicio": 0.0, "fim": 5.0},
+        {"status": "aprovado", "motivo": "motivo-interessante",
+         "categoria": "interessante", "inicio": 10.0, "fim": 15.0},
+    ])
+
+    texto = _exemplos_humor()
+
+    assert "Exemplos de trechos engracado:" in texto
+    assert "Exemplos de trechos interessante:" in texto
+    # Cada motivo aparece no bloco da sua categoria.
+    bloco_engracado = texto.split("Exemplos de trechos interessante:")[0]
+    assert "motivo-engracado" in bloco_engracado
+    assert "motivo-interessante" not in bloco_engracado
+
+
+def test_exemplos_humor_sem_categoria_usa_engracado(tmp_path, monkeypatch):
+    # Cortes antigos, sem `categoria`, continuam como exemplos de engracado.
+    monkeypatch.chdir(tmp_path)
+    _salvar_cortes(tmp_path / "saida" / "outro", [
+        {"status": "aprovado", "motivo": "motivo-velho",
+         "inicio": 0.0, "fim": 5.0},
+    ])
+
+    texto = _exemplos_humor()
+
+    assert "Exemplos de trechos engracado:" in texto
+    assert "motivo-velho" in texto

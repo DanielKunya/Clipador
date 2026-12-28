@@ -1,4 +1,4 @@
-"""Passos 6, 9, 10, 13, 16, 17, 25, 26 e 40: roda as etapas de um vídeo (ou de uma
+"""Passos 6, 9, 10, 13, 16, 17, 25, 26, 40 e 52: roda as etapas de um vídeo (ou de uma
 pasta inteira) e retoma de onde parou usando `progresso.json`."""
 
 import logging
@@ -60,27 +60,47 @@ def _checar_ollama_ou_saia() -> None:
         sys.exit(1)
 
 
+def _sobreposicao(a: dict, b: dict) -> float:
+    """Segundos de sobreposição entre dois cortes."""
+    return max(0.0, min(a["fim"], b["fim"]) - max(a["inicio"], b["inicio"]))
+
+
 def _herdar_status(pasta: Path) -> None:
-    """Passos 16 e 26: herda o trabalho feito nos cortes antigos.
+    """Passos 16, 26 e 52: herda o trabalho feito nos cortes antigos.
 
     Corte novo que se sobrepõe em mais de 50% a um corte antigo aprovado ou
     descartado herda `status`, `avaliado_em` e `ajustado_manualmente`; se o
-    antigo foi ajustado na mão, herda também `inicio` e `fim`. Corte antigo
-    aprovado sem equivalente novo continua na lista. No fim os `id` são
-    renumerados por ordem de `inicio`."""
+    antigo foi ajustado na mão, herda também `inicio` e `fim`; ainda herda
+    `categoria`, `motivo_descarte`, `motivo_texto`, `inicio_ia` e `fim_ia` e,
+    se o antigo teve textos editados, herda `titulo`, `descricao`, `tags` e
+    `textos_editados`. Antigos manuais NÃO entram no casamento e são sempre
+    copiados; corte novo que se sobrepõe em mais de 50% a um manual aprovado
+    é removido. Corte antigo aprovado sem equivalente novo continua na lista.
+    No fim os `id` são renumerados por ordem de `inicio`."""
     anteriores = ler_json(pasta / "cortes_anterior.json")
     novos = ler_json(pasta / "cortes.json")
+    # Passo 52: manuais não casam com novos e sempre sobrevivem.
+    manuais = [v for v in anteriores if v.get("origem") == "manual"]
+    manuais_aprovados = [v for v in manuais if v["status"] == "aprovado"]
     casados = set()  # índices de anteriores que casaram com algum novo
+    final = []
     for novo in novos:
         duracao_novo = novo["fim"] - novo["inicio"]
         if duracao_novo <= 0:
+            final.append(novo)
+            continue
+        # Passo 52: corte novo que se sobrepõe em mais de 50% a um manual
+        # aprovado é removido — o trabalho manual nunca é perdido.
+        if any(_sobreposicao(novo, m) / duracao_novo > 0.5
+               for m in manuais_aprovados):
             continue
         for i, velho in enumerate(anteriores):
+            # Passo 52: manuais não entram no casamento.
+            if velho.get("origem") == "manual":
+                continue
             if velho["status"] not in ("aprovado", "descartado"):
                 continue
-            sobre = max(0.0, min(novo["fim"], velho["fim"])
-                        - max(novo["inicio"], velho["inicio"]))
-            if sobre / duracao_novo > 0.5:
+            if _sobreposicao(novo, velho) / duracao_novo > 0.5:
                 casados.add(i)
                 novo["status"] = velho["status"]
                 # Passo 26: herda quando foi avaliado e, se mexeram na mão,
@@ -91,16 +111,34 @@ def _herdar_status(pasta: Path) -> None:
                 if velho.get("ajustado_manualmente"):
                     novo["inicio"] = velho["inicio"]
                     novo["fim"] = velho["fim"]
+                # Passo 52: herda categoria, motivo do descarte e os tempos
+                # originais da IA.
+                for campo in ("categoria", "motivo_descarte", "motivo_texto",
+                              "inicio_ia", "fim_ia"):
+                    if campo in velho:
+                        novo[campo] = velho[campo]
+                # Passo 52: textos que foram editados na mão também.
+                if velho.get("textos_editados"):
+                    for campo in ("titulo", "descricao", "tags", "textos_editados"):
+                        if campo in velho:
+                            novo[campo] = velho[campo]
                 break
+        final.append(novo)
     # Passo 26: corte antigo aprovado sem equivalente novo continua na lista.
+    # Os manuais ficam de fora: eles são copiados no laço abaixo, sempre.
     for i, velho in enumerate(anteriores):
         if i not in casados and velho["status"] == "aprovado":
-            novos.append(dict(velho))
+            if velho.get("origem") == "manual":
+                continue
+            final.append(dict(velho))
+    # Passo 52: os manuais são SEMPRE copiados, avaliado ou não.
+    for velho in manuais:
+        final.append(dict(velho))
     # Passo 26: renumera os id por ordem de inicio.
-    novos.sort(key=lambda c: c["inicio"])
-    for numero, corte in enumerate(novos, start=1):
+    final.sort(key=lambda c: c["inicio"])
+    for numero, corte in enumerate(final, start=1):
         corte["id"] = numero
-    salvar_json(pasta / "cortes.json", novos)
+    salvar_json(pasta / "cortes.json", final)
 
 
 def _contar_cortes(pasta: Path) -> int:
