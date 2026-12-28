@@ -1,7 +1,10 @@
-"""Passos 8, 19, 20, 24, 29, 36, 37 e 50: tela de revisão completa dos cortes
-com Gradio. Salva status e tempos em cortes.json na hora.
+"""Passos 8, 19, 20, 24, 29, 36, 37, 50 e 51: tela de revisão completa dos
+cortes com Gradio. Salva status e tempos em cortes.json na hora.
 Passo 50: o radio "Tipo" (engraçado/interessante) vem preenchido com a
-categoria da IA, e Aprovar salva o tipo escolhido."""
+categoria da IA, e Aprovar salva o tipo escolhido.
+Passo 51: quando o motivo do descarte é "outro", aparece a caixa "Qual
+motivo?"; o texto digitado vai para `motivo_texto` e Aprovar remove os campos
+de descarte."""
 
 import re
 import subprocess
@@ -184,10 +187,11 @@ def _corte_manual(proximo_id: int, inicio: float, fim: float, motivo: str) -> di
 
 def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
              indices: list[int]):
-    """Passos 20 e 37: devolve o estado da tela para o corte `indice` (índice
-    real em `cortes`), incluindo o contador de pendentes. `indices` são os
-    cortes visíveis no filtro; se o corte atual sair do filtro, o estado vai
-    para o primeiro visível."""
+    """Passos 20, 37 e 51: devolve o estado da tela para o corte `indice`
+    (índice real em `cortes`), incluindo o contador de pendentes. `indices` são
+    os cortes visíveis no filtro; se o corte atual sair do filtro, o estado vai
+    para o primeiro visível. Passo 51: os dois últimos valores limpam o
+    dropdown de motivo e a caixa "Qual motivo?" após cada avaliação."""
     indice = int(indice)
     if not indices:
         return (
@@ -195,6 +199,7 @@ def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
             None, None, "(nenhum corte com esse filtro)", None,
             "(sem falas no trecho)",
             0, 0, _contador(cortes),
+            None, "",
         )
     if indice not in indices:
         indice = indices[0]
@@ -211,6 +216,9 @@ def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
         corte["inicio"],
         corte["fim"],
         _contador(cortes),
+        # Passo 51: após cada avaliação, o motivo e a caixa "Qual motivo?"
+        # voltam ao vazio.
+        None, "",
     )
 
 
@@ -282,10 +290,18 @@ def executar(video: Path, pasta: Path) -> None:
         corte = cortes[int(indice)]
         if tipo:
             corte["categoria"] = tipo
+        # Passo 51: ao aprovar, remove os campos de descarte.
+        corte.pop("motivo_descarte", None)
+        corte.pop("motivo_texto", None)
         return _avaliar(indice, "aprovado")
 
-    def descartar(indice, motivo):
+    def descartar(indice, motivo, motivo_texto=""):
         # Passo 29: o motivo vem do dropdown "Motivo do descarte".
+        # Passo 51: quando o motivo é "outro", o texto digitado na caixa
+        # "Qual motivo?" vai para `motivo_texto`, sem mudar `motivo_descarte`.
+        texto = (motivo_texto or "").strip()
+        if motivo == "outro" and texto:
+            cortes[int(indice)]["motivo_texto"] = texto
         return _avaliar(indice, "descartado", motivo)
 
     def adicionar_manual(indice, inicio, fim, motivo):
@@ -511,6 +527,10 @@ def executar(video: Path, pasta: Path) -> None:
             # Passo 29: motivo exigido (ou escolhido) ao descartar.
             motivo_descarte = gr.Dropdown(choices=MOTIVOS_DESCARTE, value=None,
                                           label="Motivo do descarte")
+            # Passo 51: caixa "Qual motivo?", visível só quando o motivo é
+            # "outro"; o texto digitado é gravado em `motivo_texto`.
+            campo_motivo_texto = gr.Textbox(value="", label="Qual motivo?",
+                                            visible=False)
             botao_descartar = gr.Button("Descartar", elem_id="atalho-descartar")
             botao_refazer = gr.Button("Refazer clipe")
             botao_manual = gr.Button("Adicionar corte manual")
@@ -522,11 +542,17 @@ def executar(video: Path, pasta: Path) -> None:
             botao_preview = gr.Button("Assistir 10s antes e depois")
 
         saidas = [lista, miniatura, player, info, campo_tipo, falas, campo_inicio,
-                  campo_fim, contador]
+                  campo_fim, contador, motivo_descarte, campo_motivo_texto]
 
         lista.change(ao_trocar, inputs=lista, outputs=saidas)
         botao_aprovar.click(aprovar, inputs=[lista, campo_tipo], outputs=saidas)
-        botao_descartar.click(descartar, inputs=[lista, motivo_descarte], outputs=saidas)
+        # Passo 51: a caixa "Qual motivo?" aparece só quando o motivo é "outro".
+        motivo_descarte.change(
+            lambda motivo: gr.update(visible=(motivo == "outro")),
+            inputs=motivo_descarte, outputs=campo_motivo_texto)
+        botao_descartar.click(descartar,
+                              inputs=[lista, motivo_descarte, campo_motivo_texto],
+                              outputs=saidas)
         botao_refazer.click(refazer, inputs=[lista, campo_inicio, campo_fim], outputs=saidas)
         botao_manual.click(adicionar_manual,
                            inputs=[lista, campo_manual_inicio, campo_manual_fim,
