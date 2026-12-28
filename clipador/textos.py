@@ -1,4 +1,8 @@
-"""Passo 9: a IA gera título, descrição e tags de cada corte não descartado."""
+"""Passo 9: a IA gera título, descrição e tags de cada corte não descartado.
+Passo 54: `gerar_para_corte` separa a geração (a tela de revisão usa também);
+`salvar_txt` grava `clipes/corte_XXX.txt` com título, descrição e `#tags`;
+`executar` não sobrescreve mais corte com texto editado pelo usuário
+(`textos_editados`)."""
 
 from pathlib import Path
 
@@ -21,6 +25,61 @@ class Resposta(BaseModel):
     tags: list[str]
 
 
+def gerar_para_corte(corte: dict, transcricao: dict) -> Resposta:
+    """Passo 54: gera título, descrição e tags de um corte a partir das falas
+    do trecho. Levanta `ValueError` quando o corte não tem falas e
+    `RuntimeError` quando as três tentativas falham (inclusive com o Ollama
+    fechado) — quem chama decide como avisar."""
+    falas = [
+        f"[{seg['inicio']:.1f}-{seg['fim']:.1f}] {seg['texto'].strip()}"
+        for seg in transcricao["segmentos"]
+        if seg["inicio"] >= corte["inicio"] and seg["fim"] <= corte["fim"] + 0.01
+    ]
+    if not falas:
+        raise ValueError("o corte não tem falas.")
+    bloco = "\n".join(falas)
+
+    ultimo = None
+    for tentativa in range(3):
+        try:
+            r = ollama.chat(
+                model=config.MODELO_IA,
+                messages=[
+                    {"role": "system", "content": PROMPT},
+                    {"role": "user", "content": bloco},
+                ],
+                format=Resposta.model_json_schema(),
+                think=False,
+                options={"temperature": 0.2, "num_ctx": 8192},
+            )
+            return Resposta.model_validate_json(r.message.content)
+        except Exception as erro:
+            ultimo = erro
+            print(f"Corte {corte['id']}: tentativa {tentativa + 1} falhou: {erro}")
+
+    raise RuntimeError(f"todas as tentativas falharam "
+                       f"(o Ollama está aberto?): {ultimo}")
+
+
+def salvar_txt(corte: dict, pasta: Path) -> Path:
+    """Passo 54: grava `clipes/corte_XXX.txt` com título, descrição e `#tags`
+    prontos para colar na plataforma de publicação. Aceita `tags` como lista
+    ou como texto separado por vírgulas."""
+    cipes = pasta / "clipes"
+    cipes.mkdir(parents=True, exist_ok=True)
+    tags = corte.get("tags") or []
+    if isinstance(tags, str):
+        tags = tags.split(",")
+    linha_tags = " ".join(f"#{t.strip().lstrip('#')}" for t in tags if t.strip())
+    partes = [(corte.get("titulo") or "").strip(),
+              (corte.get("descricao") or "").strip()]
+    if linha_tags:
+        partes.append(linha_tags)
+    caminho = cipes / f"corte_{corte['id']:03d}.txt"
+    caminho.write_text("\n\n".join(partes) + "\n", encoding="utf-8")
+    return caminho
+
+
 def executar(video: Path, pasta: Path) -> None:
     cortes = ler_json(pasta / "cortes.json")
     transcricao = ler_json(pasta / "transcricao.json")
@@ -28,41 +87,24 @@ def executar(video: Path, pasta: Path) -> None:
     for corte in cortes:
         if corte["status"] == "descartado":
             continue
-        falas = [
-            f"[{seg['inicio']:.1f}-{seg['fim']:.1f}] {seg['texto'].strip()}"
-            for seg in transcricao["segmentos"]
-            if seg["inicio"] >= corte["inicio"] and seg["fim"] <= corte["fim"] + 0.01
-        ]
-        if not falas:
+        # Passo 54: texto que o usuário já editou na revisão não é tocado.
+        if corte.get("textos_editados"):
+            print(f"Corte {corte['id']}: texto já editado, pulando.")
+            continue
+        try:
+            resposta = gerar_para_corte(corte, transcricao)
+        except ValueError:
             print(f"Corte {corte['id']}: sem falas, pulando.")
             continue
-        bloco = "\n".join(falas)
-
-        resposta = None
-        for tentativa in range(3):
-            try:
-                r = ollama.chat(
-                    model=config.MODELO_IA,
-                    messages=[
-                        {"role": "system", "content": PROMPT},
-                        {"role": "user", "content": bloco},
-                    ],
-                    format=Resposta.model_json_schema(),
-                    think=False,
-                    options={"temperature": 0.2, "num_ctx": 8192},
-                )
-                resposta = Resposta.model_validate_json(r.message.content)
-                break
-            except Exception as erro:
-                print(f"Corte {corte['id']}: tentativa {tentativa + 1} falhou: {erro}")
-
-        if resposta is None:
-            print(f"AVISO: corte {corte['id']} ficou sem textos.")
+        except RuntimeError as erro:
+            print(f"AVISO: corte {corte['id']} ficou sem textos: {erro}")
             continue
 
         corte["titulo"] = resposta.titulo
         corte["descricao"] = resposta.descricao
         corte["tags"] = resposta.tags
+        # Passo 54: também grava o corte_XXX.txt pronto para publicar.
+        salvar_txt(corte, pasta)
         print(f"Corte {corte['id']}: {corte['titulo']}")
 
     salvar_json(pasta / "cortes.json", cortes)

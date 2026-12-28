@@ -1,12 +1,15 @@
-"""Passos 8, 19, 20, 24, 29, 36, 37, 50, 51 e 53: tela de revisão completa dos
-cortes com Gradio. Salva status e tempos em cortes.json na hora.
+"""Passos 8, 19, 20, 24, 29, 36, 37, 50, 51, 53 e 54: tela de revisão completa
+dos cortes com Gradio. Salva status e tempos em cortes.json na hora.
 Passo 50: o radio "Tipo" (engraçado/interessante) vem preenchido com a
 categoria da IA, e Aprovar salva o tipo escolhido.
 Passo 51: quando o motivo do descarte é "outro", aparece a caixa "Qual
 motivo?"; o texto digitado vai para `motivo_texto` e Aprovar remove os campos
 de descarte.
 Passo 53: o corte manual recusa fim além do vídeo e gera o clipe na hora — se
-o clipe falhar, o corte não é adicionado."""
+o clipe falhar, o corte não é adicionado.
+Passo 54: campos Título/Descrição/Tags com botão Copiar; "Salvar publicação"
+grava os textos e marca `textos_editados`; "Gerar textos" pede à IA (avisa se
+o Ollama estiver fechado); ambos gravam `clipes/corte_XXX.txt`."""
 
 import re
 import subprocess
@@ -55,6 +58,29 @@ ATALHOS_JS = """
       const b = document.getElementById("atalho-descartar");
       if (b) b.click();
     }
+  });
+}
+"""
+
+# Passo 54: botão "Copiar" leva título, descrição e tags para a área de
+# transferência do navegador, prontos para colar na plataforma de publicação.
+COPIAR_JS = """
+() => {
+  if (window.__clipadorCopiar) return;
+  window.__clipadorCopiar = true;
+  const copiar = document.getElementById("copiar-publicacao");
+  if (!copiar) return;
+  const valor = (id) => {
+    const el = document.getElementById(id);
+    if (!el) return "";
+    const campo = el.matches("input, textarea")
+        ? el : el.querySelector("input, textarea");
+    return campo ? campo.value : "";
+  };
+  copiar.addEventListener("click", () => {
+    const texto = [valor("campo-titulo"), valor("campo-descricao"),
+                   valor("campo-tags")].filter(Boolean).join("\\n\\n");
+    navigator.clipboard.writeText(texto);
   });
 }
 """
@@ -181,6 +207,14 @@ def _validar_manual(inicio: float, fim: float, duracao_total: float) -> str | No
     return None
 
 
+def _texto_publicacao(corte: dict) -> tuple[str, str, str]:
+    """Passo 54: (título, descrição, tags) para os campos da tela; as tags
+    viram um texto separado por vírgulas. Corte sem texto começa vazio."""
+    return (corte.get("titulo") or "",
+            corte.get("descricao") or "",
+            ", ".join(corte.get("tags") or []))
+
+
 def _corte_manual(proximo_id: int, inicio: float, fim: float, motivo: str) -> dict:
     """Passo 29: monta o corte que a IA perdeu. Origem "manual", já aprovado
     com nota 10 (quem mandou bem foi o usuário, não a IA)."""
@@ -202,11 +236,13 @@ def _corte_manual(proximo_id: int, inicio: float, fim: float, motivo: str) -> di
 
 def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
              indices: list[int]):
-    """Passos 20, 37 e 51: devolve o estado da tela para o corte `indice`
+    """Passos 20, 37, 51 e 54: devolve o estado da tela para o corte `indice`
     (índice real em `cortes`), incluindo o contador de pendentes. `indices` são
     os cortes visíveis no filtro; se o corte atual sair do filtro, o estado vai
-    para o primeiro visível. Passo 51: os dois últimos valores limpam o
-    dropdown de motivo e a caixa "Qual motivo?" após cada avaliação."""
+    para o primeiro visível. Passo 51: o penúltimo e o anterior ao último limpam
+    o dropdown de motivo e a caixa "Qual motivo?" após cada avaliação.
+    Passo 54: os três últimos valores são os campos de publicação (título,
+    descrição e tags), que vêm do próprio corte."""
     indice = int(indice)
     if not indices:
         return (
@@ -215,10 +251,13 @@ def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
             "(sem falas no trecho)",
             0, 0, _contador(cortes),
             None, "",
+            # Passo 54: campos de publicação vazios quando não há corte.
+            "", "", "",
         )
     if indice not in indices:
         indice = indices[0]
     corte = cortes[indice]
+    titulo_pub, descricao_pub, tags_pub = _texto_publicacao(corte)
     return (
         gr.Dropdown(choices=_rotulos(cortes, indices), value=indice, label="Cortes"),
         _miniatura(corte, pasta),
@@ -234,6 +273,8 @@ def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
         # Passo 51: após cada avaliação, o motivo e a caixa "Qual motivo?"
         # voltam ao vazio.
         None, "",
+        # Passo 54: título, descrição e tags do corte atual.
+        titulo_pub, descricao_pub, tags_pub,
     )
 
 
@@ -473,6 +514,47 @@ def executar(video: Path, pasta: Path) -> None:
         gr.Info(f"Prévia com contexto: {inicio:.1f}s até {fim:.1f}s.")
         return str(caminho)
 
+    def salvar_publicacao(indice, titulo, descricao, tags):
+        """Passo 54: salva título, descrição e tags do corte atual em
+        cortes.json, marca `textos_editados` (textos.py não sobrescreve mais)
+        e grava `clipes/corte_XXX.txt` pronto para publicar."""
+        corte = cortes[int(indice)]
+        corte["titulo"] = (titulo or "").strip()
+        corte["descricao"] = (descricao or "").strip()
+        corte["tags"] = [t.strip() for t in (tags or "").split(",") if t.strip()]
+        corte["textos_editados"] = True
+        salvar_json(caminho, cortes)
+        from clipador import textos
+        caminho_txt = textos.salvar_txt(corte, pasta)
+        gr.Info(f"Publicação salva: {caminho_txt.name} gravado em cipes/.")
+        return _estados(cortes, indice, transcricao, pasta, _visiveis())
+
+    def gerar_textos(indice):
+        """Passo 54: a IA preenche título, descrição e tags do corte atual e
+        grava o corte_XXX.txt. Cortes manuais não têm texto gerado — quem
+        quiser, digita na mão. Se o Ollama estiver fechado, avisa."""
+        corte = cortes[int(indice)]
+        if corte.get("origem") == "manual":
+            gr.Warning("Cortes manuais não têm texto para gerar. "
+                       "Digite título, descrição e tags na mão.")
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
+        from clipador import textos
+        try:
+            resposta = textos.gerar_para_corte(corte, transcricao)
+        except ValueError as erro:
+            gr.Warning(f"Textos não gerados: {erro}")
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
+        except Exception as erro:
+            gr.Warning(f"Textos não gerados (o Ollama está aberto?): {erro}")
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
+        corte["titulo"] = resposta.titulo
+        corte["descricao"] = resposta.descricao
+        corte["tags"] = list(resposta.tags)
+        salvar_json(caminho, cortes)
+        caminho_txt = textos.salvar_txt(corte, pasta)
+        gr.Info(f"Textos gerados: {caminho_txt.name} gravado em cipes/.")
+        return _estados(cortes, indice, transcricao, pasta, _visiveis())
+
     def gerar_legendas():
         """Passo 20: chama o módulo existente de legendas. Passo 24: avisa o resultado."""
         from clipador import legendas
@@ -496,6 +578,9 @@ def executar(video: Path, pasta: Path) -> None:
     # Passo 37: estado inicial dos filtros (todos os cortes visíveis, sem
     # filtro de nota, sem ordenação).
     indices_iniciais = _indices_visiveis(cortes, "todos", 0, False)
+    # Passo 54: textos de publicação do primeiro corte (cortes sem texto
+    # começam com os campos vazios).
+    titulo0, descricao0, tags0 = _texto_publicacao(cortes[0])
 
     with gr.Blocks() as demo:
         # Passo 37: filtro por status e nota + ordenação por nota + contador
@@ -546,6 +631,18 @@ def executar(video: Path, pasta: Path) -> None:
                                                  precision=2)
                     campo_manual_motivo = gr.Textbox(value="", label="Manual: motivo")
 
+                # Passo 54: textos prontos para publicar. "Salvar publicação"
+                # grava em cortes.json (marcando textos_editados) e escreve
+                # cipes/corte_XXX.txt; "Gerar textos" pede à IA.
+                campo_titulo = gr.Textbox(value=titulo0, label="Título",
+                                          elem_id="campo-titulo")
+                campo_descricao = gr.Textbox(value=descricao0, label="Descrição",
+                                             lines=2, elem_id="campo-descricao")
+                campo_tags = gr.Textbox(value=tags0,
+                                        label="Tags (separadas por vírgula)",
+                                        elem_id="campo-tags")
+                botao_copiar = gr.Button("Copiar", elem_id="copiar-publicacao")
+
         with gr.Row():
             # Passo 43: os elem_ids dos atalhos A/D ficam nos botões visíveis.
             botao_aprovar = gr.Button("Aprovar", elem_id="atalho-aprovar")
@@ -561,13 +658,19 @@ def executar(video: Path, pasta: Path) -> None:
             botao_manual = gr.Button("Adicionar corte manual")
             # Passo 45: nome que explica a função do botão.
             botao_salvar_texto = gr.Button("Salvar correção da legenda")
+            # Passo 54: textos de publicação do corte (IA ou digitação).
+            botao_gerar_textos = gr.Button("Gerar textos")
+            botao_salvar_publicacao = gr.Button("Salvar publicação")
             botao_legendas = gr.Button("Gerar legendas")
             botao_compilado = gr.Button("Gerar compilado")
             # Passo 37: assistir o trecho com 10s de contexto antes e depois.
             botao_preview = gr.Button("Assistir 10s antes e depois")
 
         saidas = [lista, miniatura, player, info, campo_tipo, falas, campo_inicio,
-                  campo_fim, contador, motivo_descarte, campo_motivo_texto]
+                  campo_fim, contador, motivo_descarte, campo_motivo_texto,
+                  # Passo 54: os campos de publicação também são atualizados
+                  # em toda ação (o corte pode ter mudado de seleção).
+                  campo_titulo, campo_descricao, campo_tags]
 
         lista.change(ao_trocar, inputs=lista, outputs=saidas)
         botao_aprovar.click(aprovar, inputs=[lista, campo_tipo], outputs=saidas)
@@ -584,6 +687,12 @@ def executar(video: Path, pasta: Path) -> None:
                                    campo_manual_motivo], outputs=saidas)
         # Passo 36: corrige o texto das falas antes de gerar as legendas.
         botao_salvar_texto.click(salvar_texto, inputs=[lista, falas], outputs=saidas)
+        # Passo 54: a IA gera os textos de publicação; "Salvar publicação"
+        # grava o que está nos campos e marca textos_editados.
+        botao_gerar_textos.click(gerar_textos, inputs=lista, outputs=saidas)
+        botao_salvar_publicacao.click(salvar_publicacao,
+                                      inputs=[lista, campo_titulo, campo_descricao,
+                                              campo_tags], outputs=saidas)
         botao_legendas.click(gerar_legendas, inputs=None, outputs=None)
         botao_compilado.click(gerar_compilado, inputs=None, outputs=None)
         # Passo 37: filtro por status/nota e ordenação por nota.
@@ -596,6 +705,9 @@ def executar(video: Path, pasta: Path) -> None:
         # demo.load clica nos botões visíveis, que carregam os elem_ids
         # #atalho-aprovar / #atalho-descartar (Passo 43).
         demo.load(None, js=ATALHOS_JS)
+        # Passo 54: o botão "Copiar" leva os campos de publicação para a
+        # área de transferência do navegador.
+        demo.load(None, js=COPIAR_JS)
 
     demo.launch(inbrowser=True)  # sem share=True; Passo 42: abre o navegador
 
