@@ -13,6 +13,7 @@ from clipador.revisar import (  # noqa: E402
     _redistribuir_palavras,
     _rotulos,
     _segmentos_do_corte,
+    _validar_manual,
 )
 
 
@@ -132,3 +133,24 @@ def test_mudou_tempos_detecta_ajuste_real():
     corte = {"inicio": 10.0, "fim": 20.0}
     assert _mudou_tempos(corte, 10.1, 20.0)
     assert _mudou_tempos(corte, 10.0, 20.3)
+
+
+# --- Passo 53: validação dos tempos do corte manual ------------------------
+
+def test_validar_manual_aceita_tempos_validos():
+    assert _validar_manual(5.0, 10.0, 100.0) is None
+    # Fim exatamente no fim do vídeo também vale.
+    assert _validar_manual(90.0, 100.0, 100.0) is None
+
+
+def test_validar_manual_recusa_fim_alem_do_video():
+    erro = _validar_manual(5.0, 120.0, 100.0)
+    assert erro is not None
+    assert "120.00s" in erro  # o fim pedido
+    assert "100.00s" in erro  # o limite do vídeo
+
+
+def test_validar_manual_recusa_tempos_fora_de_0_ate_fim():
+    assert _validar_manual(10.0, 5.0, 100.0) is not None   # início > fim
+    assert _validar_manual(5.0, 5.0, 100.0) is not None    # início == fim
+    assert _validar_manual(-1.0, 5.0, 100.0) is not None   # início negativo

@@ -88,3 +88,67 @@ def test_construir_app_monta_sem_erro():
     # A interface inteira (dropdown, botões, textos) é construída sem launch.
     demo = construir_app()
     assert demo is not None
+
+
+# --- Passo 53: vídeo em processamento não abre revisão ao mesmo tempo ------
+
+def _video_fake(tmp_path):
+    video = tmp_path / "videos" / "clip.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"x")
+    return video
+
+
+def test_abrir_revisao_recusa_video_em_processamento(tmp_path, monkeypatch):
+    import clipador.app as app
+    video = _video_fake(tmp_path)
+    chave = str(video.resolve())
+    app._PROCESSANDO.add(chave)
+    try:
+        app._abrir_revisao(str(video))
+    finally:
+        app._PROCESSANDO.discard(chave)
+    # Nada de nova revisão para o vídeo que está processando agora.
+    assert chave not in app._REVISOES_ABERTAS
+
+
+def test_processar_marca_o_video_e_libera_no_fim(tmp_path, monkeypatch):
+    import clipador.app as app
+    monkeypatch.chdir(tmp_path)
+    video = _video_fake(tmp_path)
+    chave = str(video.resolve())
+    marcado_durante = []
+
+    class FakeProcesso:
+        def __init__(self):
+            self.stdout = iter(["ok\n"])
+
+        def wait(self):
+            return 0
+
+    def fake_popen(*args, **kwargs):
+        # Consumido durante o processamento: o vídeo já deve estar marcado.
+        marcado_durante.append(chave in app._PROCESSANDO)
+        return FakeProcesso()
+
+    monkeypatch.setattr(app.subprocess, "Popen", fake_popen)
+    saidas = list(app._processar(str(video)))
+    assert saidas  # transmitiu alguma coisa
+    assert marcado_durante == [True]      # marcado enquanto processa
+    assert chave not in app._PROCESSANDO  # liberado no fim
+
+
+def test_processar_libera_o_video_se_popen_falhar(tmp_path, monkeypatch):
+    import clipador.app as app
+    monkeypatch.chdir(tmp_path)
+    video = _video_fake(tmp_path)
+    chave = str(video.resolve())
+
+    def fake_popen(*args, **kwargs):
+        raise OSError("nao conseguiu iniciar")
+
+    monkeypatch.setattr(app.subprocess, "Popen", fake_popen)
+    with pytest.raises(OSError):
+        list(app._processar(str(video)))
+    # O `finally` remove o vídeo mesmo quando o Popen falha.
+    assert chave not in app._PROCESSANDO

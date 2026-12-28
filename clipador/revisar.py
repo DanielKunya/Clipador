@@ -1,10 +1,12 @@
-"""Passos 8, 19, 20, 24, 29, 36, 37, 50 e 51: tela de revisão completa dos
+"""Passos 8, 19, 20, 24, 29, 36, 37, 50, 51 e 53: tela de revisão completa dos
 cortes com Gradio. Salva status e tempos em cortes.json na hora.
 Passo 50: o radio "Tipo" (engraçado/interessante) vem preenchido com a
 categoria da IA, e Aprovar salva o tipo escolhido.
 Passo 51: quando o motivo do descarte é "outro", aparece a caixa "Qual
 motivo?"; o texto digitado vai para `motivo_texto` e Aprovar remove os campos
-de descarte."""
+de descarte.
+Passo 53: o corte manual recusa fim além do vídeo e gera o clipe na hora — se
+o clipe falhar, o corte não é adicionado."""
 
 import re
 import subprocess
@@ -166,6 +168,19 @@ def _video(corte: dict):
     return arquivo if arquivo and Path(arquivo).exists() else None
 
 
+def _validar_manual(inicio: float, fim: float, duracao_total: float) -> str | None:
+    """Passo 53: valida os tempos de um corte manual antes de adicioná-lo.
+    Devolve a mensagem de erro quando `fim` passa do fim do vídeo ou quando os
+    tempos não satisfazem `0 <= Início < Fim`; `None` quando está tudo certo."""
+    if not 0 <= inicio < fim:
+        return (f"Manual: tempos inválidos "
+                f"(início={inicio}, fim={fim}; precisa 0 <= Início < Fim).")
+    if fim > duracao_total:
+        return (f"Manual: fim={fim:.2f}s passa do fim do vídeo "
+                f"({duracao_total:.2f}s).")
+    return None
+
+
 def _corte_manual(proximo_id: int, inicio: float, fim: float, motivo: str) -> dict:
     """Passo 29: monta o corte que a IA perdeu. Origem "manual", já aprovado
     com nota 10 (quem mandou bem foi o usuário, não a IA)."""
@@ -306,7 +321,9 @@ def executar(video: Path, pasta: Path) -> None:
 
     def adicionar_manual(indice, inicio, fim, motivo):
         """Passo 29: adiciona um corte que a IA perdeu. Grava origem "manual",
-        status "aprovado" e nota 10 em cortes.json na hora."""
+        status "aprovado" e nota 10 em cortes.json na hora.
+        Passo 53: recusa `fim` maior que a duração do vídeo e gera o clipe na
+        hora com `cortar_um`; se o clipe falhar, o corte NÃO é adicionado."""
         indice = int(indice)
         try:
             inicio = float(inicio)
@@ -314,12 +331,20 @@ def executar(video: Path, pasta: Path) -> None:
         except (TypeError, ValueError):
             gr.Warning("Manual: informe Início e Fim como números.")
             return _estados(cortes, indice, transcricao, pasta, _visiveis())
-        if not 0 <= inicio < fim:
-            gr.Warning(f"Manual: tempos inválidos "
-                       f"(início={inicio}, fim={fim}; precisa 0 <= Início < Fim).")
+        # Passo 53: recusa fim além do vídeo (e tempos fora de 0 <= Início < Fim).
+        erro = _validar_manual(inicio, fim, duracao(video))
+        if erro:
+            gr.Warning(erro)
             return _estados(cortes, indice, transcricao, pasta, _visiveis())
         proximo_id = max((c["id"] for c in cortes), default=0) + 1
-        cortes.append(_corte_manual(proximo_id, inicio, fim, motivo or "(manual)"))
+        corte = _corte_manual(proximo_id, inicio, fim, motivo or "(manual)")
+        # Passo 53: gera o clipe ANTES de adicionar; se falhar, nada é gravado.
+        try:
+            cortar_um(video, pasta, corte)
+        except _ERROS_CORTE as erro:
+            gr.Warning(f"Clipe não gerado, corte manual não foi adicionado: {erro}")
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
+        cortes.append(corte)
         salvar_json(caminho, cortes)
         gr.Info(f"Corte manual {proximo_id} adicionado: "
                 f"{inicio:.2f}s até {fim:.2f}s.")

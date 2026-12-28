@@ -1,5 +1,5 @@
-"""Passo 38: app Gradio para usar o Clipador sem terminal. Escolher vídeo,
-processar, ver a etapa atual e abrir a revisão. Toda a lógica pesada fica nos
+"""Passos 38, 42, 48 e 53: app Gradio para usar o Clipador sem terminal. Escolher
+vídeo, processar, ver a etapa atual e abrir a revisão. Toda a lógica pesada fica nos
 módulos existentes: o processamento chama `main.py` e a revisão chama
 `clipador.revisar`, ambos por subprocess (nada é duplicado aqui)."""
 
@@ -27,6 +27,9 @@ EXTENSOES = {".mp4", ".mkv", ".mov"}
 # Passo 42: revisões já abertas, `caminho do vídeo -> (processo, porta)`. Se a
 # revisão desse vídeo já está aberta, o app não inicia outra: só traz a janela.
 _REVISOES_ABERTAS: dict[str, tuple[subprocess.Popen, int]] = {}
+# Passo 53: vídeos sendo processados agora (caminho resolvido). Abrir a revisão
+# de um vídeo em processamento pode apagar avaliações — o app recusa.
+_PROCESSANDO: set[str] = set()
 
 
 def _porta_livre() -> int:
@@ -85,24 +88,31 @@ def _processar(caminho_video: str):
         return
     cmd = [sys.executable, "main.py", str(video)]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    processo = subprocess.Popen(
-        cmd, cwd=RAIZ, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", env=env)
-    log = ""
-    for linha in processo.stdout:
-        log += linha
-        yield log, _etapa_de(caminho_video)
-    codigo = processo.wait()
-    if codigo == 0:
-        yield (log + "\nProcessamento concluído com sucesso.",
-               _etapa_de(caminho_video))
-    else:
-        # Passo 48: o main.py recusa processar com o Ollama fechado ou sem o
-        # modelo — mostra o aviso amarelo com a correção.
-        if "Abra o Ollama" in log:
-            gr.Warning("Abra o Ollama e tente de novo.")
-        yield (log + f"\nERRO: main.py terminou com código {codigo}.",
-               _etapa_de(caminho_video))
+    # Passo 53: marca o vídeo como processando; o `finally` remove no fim
+    # (sucesso, erro ou interrupção) para liberar a revisão.
+    chave = str(video.resolve())
+    _PROCESSANDO.add(chave)
+    try:
+        processo = subprocess.Popen(
+            cmd, cwd=RAIZ, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", env=env)
+        log = ""
+        for linha in processo.stdout:
+            log += linha
+            yield log, _etapa_de(caminho_video)
+        codigo = processo.wait()
+        if codigo == 0:
+            yield (log + "\nProcessamento concluído com sucesso.",
+                   _etapa_de(caminho_video))
+        else:
+            # Passo 48: o main.py recusa processar com o Ollama fechado ou sem o
+            # modelo — mostra o aviso amarelo com a correção.
+            if "Abra o Ollama" in log:
+                gr.Warning("Abra o Ollama e tente de novo.")
+            yield (log + f"\nERRO: main.py terminou com código {codigo}.",
+                   _etapa_de(caminho_video))
+    finally:
+        _PROCESSANDO.discard(chave)
 
 
 def _abrir_revisao(caminho_video: str):
@@ -110,12 +120,20 @@ def _abrir_revisao(caminho_video: str):
     (`python -m clipador.revisar <video>`); a tela em si é a de
     `clipador/revisar.py`, sem duplicação. Passo 42: guarda o processo e a
     porta em `_REVISOES_ABERTAS`; se a revisão desse vídeo já está aberta,
-    não inicia outra — chama `webbrowser.open` no endereço dela."""
+    não inicia outra — chama `webbrowser.open` no endereço dela.
+    Passo 53: recusa abrir a revisão de um vídeo em processamento (`finally`
+    em `_processar` libera)."""
     video = Path(caminho_video) if caminho_video else None
     if video is None or not video.exists():
         gr.Warning("Escolha um vídeo primeiro.")
         return
     chave = str(video.resolve())
+    # Passo 53: processar e revisar ao mesmo tempo pode apagar avaliações —
+    # recusa abrir a revisão de um vídeo que está processando agora.
+    if chave in _PROCESSANDO:
+        gr.Warning(f"{video.name} está sendo processado agora. "
+                   f"Espere terminar antes de abrir a revisão.")
+        return
     aberta = _REVISOES_ABERTAS.get(chave)
     if aberta is not None:
         processo, porta = aberta
