@@ -266,3 +266,31 @@ def test_empate_de_nota_final_desempata_pela_nota():
     assert len(cortes) == 1
     assert cortes[0]["motivo"] == "primeira maior"
     assert cortes[0]["nota"] == 10
+
+
+# --- Passo 49: fora_do_top ---
+
+def test_fora_do_top_e_ignorado_com_segunda_passada_ligada(monkeypatch):
+    # Nota alta mas fora do top: não entra quando SEGUNDA_PASSADA é True.
+    monkeypatch.setattr(config, "SEGUNDA_PASSADA", True)
+    candidatos = [
+        {"inicio": 10.0, "fim": 20.0, "nota": 9, "motivo": "fora",
+         "fora_do_top": True},
+        {"inicio": 100.0, "fim": 110.0, "nota": 9, "motivo": "dentro"},
+    ]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert len(cortes) == 1
+    assert cortes[0]["motivo"] == "dentro"
+
+
+def test_fora_do_top_nao_exclui_com_segunda_passada_desligada(monkeypatch):
+    # Flag antiga de outra execução não pode excluir ninguém quando a segunda
+    # passada está desligada.
+    monkeypatch.setattr(config, "SEGUNDA_PASSADA", False)
+    candidatos = [
+        {"inicio": 10.0, "fim": 20.0, "nota": 9, "motivo": "flag velha",
+         "fora_do_top": True},
+    ]
+    cortes = selecionar(candidatos, TRANSCRICAO, 1000.0)
+    assert len(cortes) == 1
+    assert cortes[0]["motivo"] == "flag velha"

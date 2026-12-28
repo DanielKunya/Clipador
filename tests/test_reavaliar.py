@@ -1,5 +1,7 @@
 """Teste do Passo 34: segunda passada — melhores candidatos, contexto de 30 s,
-nota final (média), validação 0-10 e desligar com SEGUNDA_PASSADA = False."""
+nota final (média), validação 0-10 e desligar com SEGUNDA_PASSADA = False.
+Passo 49: eventos no contexto, `>>` no trecho, campos antigos apagados e
+`fora_do_top`."""
 
 import json
 
@@ -11,7 +13,9 @@ pytest.importorskip("ollama")
 pytest.importorskip("pydantic")
 
 import config
+import clipador.reavaliar as reavaliar_mod
 from clipador.reavaliar import (
+    PROMPT,
     Resposta,
     _contexto,
     _melhores,
@@ -31,6 +35,11 @@ TRANSCRICAO = {
         {"inicio": 200.0, "fim": 210.0, "texto": "fala cinco"},
     ],
 }
+
+EVENTOS = [
+    {"inicio": 42.0, "fim": 46.0, "tipo": "RISADA"},
+    {"inicio": 60.0, "fim": 62.0, "tipo": "GRITO"},
+]
 
 
 def _candidato(inicio, fim, nota):
@@ -68,14 +77,15 @@ def test_melhores_top_maior_que_a_lista():
 def test_contexto_tem_30_antes_e_depois():
     # Trecho 45-55: janela 15 a 85. Entram as falas 40-50, 55-65 e 0-10? Não:
     # 0-10 termina antes de 15. Ficam 40-50 (cruza o começo) e 55-65.
-    linhas = _contexto(TRANSCRICAO, 45.0, 55.0).splitlines()
-    assert linhas == ["L1 fala dois", "L2 fala três"]
+    linhas = _contexto(TRANSCRICAO, None, 45.0, 55.0).splitlines()
+    # A fala 40-50 cruza o trecho (45-55) e ganha `>>`; a 55-65 é contexto.
+    assert linhas == [">> L1 fala dois", "L2 fala três"]
 
 
 def test_contexto_comeca_em_zero_quando_trecho_no_inicio():
     # Trecho 0-5: janela 0 a 35; só a fala 0-10 entra.
-    linhas = _contexto(TRANSCRICAO, 0.0, 5.0).splitlines()
-    assert linhas == ["L1 fala um"]
+    linhas = _contexto(TRANSCRICAO, None, 0.0, 5.0).splitlines()
+    assert linhas == [">> L1 fala um"]
 
 
 def test_contexto_para_na_duracao_do_video():
@@ -85,13 +95,40 @@ def test_contexto_para_na_duracao_do_video():
     ]}
     # Trecho 85-95: janela 55 a 125, mas o vídeo tem 100 s; só entram falas
     # que cruzam a janela (as duas).
-    linhas = _contexto(transcricao, 85.0, 95.0).splitlines()
-    assert linhas == ["L1 fim", "L2 ultimas"]
+    linhas = _contexto(transcricao, None, 85.0, 95.0).splitlines()
+    assert linhas == [">> L1 fim", "L2 ultimas"]
 
 
 def test_contexto_sem_falas_devolve_vazio():
     transcricao = {"duracao": 1000.0, "segmentos": []}
-    assert _contexto(transcricao, 100.0, 110.0) == ""
+    assert _contexto(transcricao, None, 100.0, 110.0) == ""
+
+
+# --- Passo 49: eventos e marcador >> ---
+
+def test_contexto_eventos_em_ordem_de_tempo_com_marcadores():
+    # Trecho 45-55: janela 15 a 85. Entram fala 40-50, RISADA 42-46,
+    # fala 55-65 e GRITO 60-62, em ordem de tempo. Cruzam o trecho a fala
+    # 40-50 e a RISADA 42-46 (marcadas com `>>`); fala 55-65 começa justo em
+    # 55 (não cruza) e o GRITO é só contexto.
+    linhas = _contexto(TRANSCRICAO, EVENTOS, 45.0, 55.0).splitlines()
+    assert linhas == [
+        ">> L1 fala dois",
+        ">> L2 *RISADA*",
+        "L3 fala três",
+        "L4 *GRITO*",
+    ]
+
+
+def test_contexto_so_eventos_fora_do_trecho():
+    # Trecho 150-160: janela 120 a 190. Nenhuma fala cai nela (a 90-95 acaba
+    # antes; a 200-210 começa depois) e nenhum evento também → vazio.
+    assert _contexto(TRANSCRICAO, EVENTOS, 150.0, 160.0) == ""
+
+
+def test_prompt_pede_para_avaliar_so_as_linhas_com_setas():
+    assert "Avalie SOMENTE as linhas que começam com >>" in PROMPT
+    assert "As outras são contexto." in PROMPT
 
 
 # --- notas ---
@@ -123,3 +160,77 @@ def test_executar_desligado_nao_mexa_nem_escreve(tmp_path):
         assert "nota_final" not in ler_json(candidatos)[0]
     finally:
         config.SEGUNDA_PASSADA = True
+
+
+def _fake_ollama(monkeypatch):
+    """Passo 49: simula uma resposta válida da IA sem tocar o Ollama."""
+    class Mensagem:
+        content = '{"graca": 8, "faz_sentido": 7, "preparacao": 6}'
+
+    class RespostaChat:
+        message = Mensagem()
+
+    monkeypatch.setattr(reavaliar_mod.ollama, "chat",
+                        lambda **kwargs: RespostaChat())
+    monkeypatch.setattr(reavaliar_mod.ollama, "generate", lambda **kwargs: None)
+
+
+def test_executar_apaga_campos_antigos_e_marca_fora_do_top(tmp_path, monkeypatch):
+    # Passo 49: TOP_REAVALIAR = 1 deixa só o candidato de maior `nota` na
+    # segunda passada; o outro sai com `fora_do_top` e perde as notas velhas.
+    _fake_ollama(monkeypatch)
+    monkeypatch.setattr(config, "TOP_REAVALIAR", 1)
+    (tmp_path / "transcricao.json").write_text(json.dumps(TRANSCRICAO),
+                                               encoding="utf-8")
+    candidatos = tmp_path / "candidatos.json"
+    candidatos.write_text(json.dumps([
+        {"inicio": 40.0, "fim": 50.0, "nota": 9, "motivo": "a"},
+        {"inicio": 100.0, "fim": 110.0, "nota": 3, "motivo": "b",
+         "nota_final": 9.9, "nota_graca": 10, "fora_do_top": False},
+    ]), encoding="utf-8")
+
+    executar(tmp_path / "video.mp4", tmp_path)
+
+    salvos = ler_json(candidatos)
+    # O melhor foi reavaliado: média de 8, 7 e 6.
+    assert salvos[0]["nota_final"] == 7.0
+    assert salvos[0]["fora_do_top"] is False
+    # O outro ficou fora do top e as notas de uma execução anterior sumiram.
+    assert salvos[1]["fora_do_top"] is True
+    assert "nota_final" not in salvos[1]
+    assert "nota_graca" not in salvos[1]
+
+
+def test_executar_usa_eventos_no_contexto(tmp_path, monkeypatch):
+    # Passo 49: com eventos.json presente, o contexto enviado à IA inclui
+    # *RISADA*/*GRITO* e marca o trecho com `>>`.
+    vistos = []
+
+    class Mensagem:
+        content = '{"graca": 8, "faz_sentido": 7, "preparacao": 6}'
+
+    class RespostaChat:
+        message = Mensagem()
+
+    def chat_falso(**kwargs):
+        vistos.append(kwargs["messages"][1]["content"])
+        return RespostaChat()
+
+    monkeypatch.setattr(reavaliar_mod.ollama, "chat", chat_falso)
+    monkeypatch.setattr(reavaliar_mod.ollama, "generate", lambda **kwargs: None)
+
+    (tmp_path / "transcricao.json").write_text(json.dumps(TRANSCRICAO),
+                                               encoding="utf-8")
+    (tmp_path / "eventos.json").write_text(json.dumps(EVENTOS), encoding="utf-8")
+    (tmp_path / "candidatos.json").write_text(
+        json.dumps([{"inicio": 40.0, "fim": 50.0, "nota": 9, "motivo": "a"}]),
+        encoding="utf-8")
+
+    executar(tmp_path / "video.mp4", tmp_path)
+
+    assert vistos == ["\n".join([
+        ">> L1 fala dois",
+        ">> L2 *RISADA*",
+        "L3 fala três",
+        "L4 *GRITO*",
+    ])]

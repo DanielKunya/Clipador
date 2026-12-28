@@ -15,11 +15,17 @@ from clipador.util import cli, ler_json, salvar_json
 
 PROMPT = """Você avalia trechos de um vídeo já selecionados por outro sistema.
 Recebe as falas de um trecho com 30 segundos de contexto antes e depois, em linhas numeradas (L1, L2, ...).
+Avalie SOMENTE as linhas que começam com >>. As outras são contexto.
 Dê três notas inteiras de 0 a 10:
 - graca: o quão engraçado é o trecho em si (o contexto só ajuda a entender);
 - faz_sentido: dá para entender e aproveitar o trecho sozinho, sem ver o resto do vídeo?
 - preparacao: o trecho tem preparação e desfecho completos (começo, meio e fim)?
 Responda somente com as três notas."""
+
+# Passo 49: campos gravados pela segunda passada; apagados no começo de
+# `executar` para uma execução anterior não contaminar a atual.
+CAMPOS_SEGUNDA_PASSADA = ("nota_final", "nota_graca", "nota_faz_sentido",
+                          "nota_preparacao", "fora_do_top")
 
 
 class Resposta(BaseModel):
@@ -35,18 +41,28 @@ def _melhores(candidatos: list[dict], top: int) -> list[int]:
     return ordem[:top]
 
 
-def _contexto(transcricao: dict, inicio: float, fim: float) -> str:
-    """Falas em janelas de CONTEXTO_REAVALIAR segundos antes e depois do trecho,
-    em linhas numeradas (`L1 texto`, ...). Segmentos que cruzam a borda da
-    janela entram; o começo nunca passa de 0 e o fim nunca da duração."""
+def _contexto(transcricao: dict, eventos: list[dict] | None,
+              inicio: float, fim: float) -> str:
+    """Passo 49: falas e eventos (RISADA/GRITO) numa janela de
+    CONTEXTO_REAVALIAR segundos antes e depois do trecho, em ordem de tempo e
+    linhas numeradas (`L1 texto`, ...). Quem cruza o trecho começa com `>> `;
+    o resto é contexto. Segmentos/eventos que cruzam a borda da janela entram;
+    o começo nunca passa de 0 e o fim nunca da duração."""
     contexto_inicio = max(0.0, inicio - config.CONTEXTO_REAVALIAR)
     contexto_fim = min(transcricao["duracao"], fim + config.CONTEXTO_REAVALIAR)
-    itens = [
-        seg["texto"].strip()
-        for seg in transcricao["segmentos"]
-        if seg["fim"] > contexto_inicio and seg["inicio"] < contexto_fim
-    ]
-    return "\n".join(f"L{i} {texto}" for i, texto in enumerate(itens, start=1))
+    itens = []  # (inicio, fim, tipo_ordenacao, texto); tipo 0 = fala, 1 = evento
+    for seg in transcricao["segmentos"]:
+        if seg["fim"] > contexto_inicio and seg["inicio"] < contexto_fim:
+            itens.append((seg["inicio"], seg["fim"], 0, seg["texto"].strip()))
+    for ev in eventos or []:
+        if ev["fim"] > contexto_inicio and ev["inicio"] < contexto_fim:
+            itens.append((ev["inicio"], ev["fim"], 1, f"*{ev['tipo']}*"))
+    itens.sort(key=lambda item: (item[0], item[2]))
+    linhas = []
+    for numero, (item_inicio, item_fim, _, texto) in enumerate(itens, start=1):
+        marca = ">> " if item_fim > inicio and item_inicio < fim else ""
+        linhas.append(f"{marca}L{numero} {texto}")
+    return "\n".join(linhas)
 
 
 def _nota_valida(resposta: Resposta) -> bool:
@@ -66,12 +82,31 @@ def executar(video: Path, pasta: Path) -> None:
 
     transcricao = ler_json(pasta / "transcricao.json")
     candidatos = ler_json(pasta / "candidatos.json")
+
+    # Passo 49: apaga o que a segunda passada gravou em execuções anteriores,
+    # para não contaminar esta (a `nota` da primeira passada fica).
+    for candidato in candidatos:
+        for campo in CAMPOS_SEGUNDA_PASSADA:
+            candidato.pop(campo, None)
+
+    # Passo 49: eventos entram no contexto quando existirem (mesmo padrão de
+    # `selecionar.executar`).
+    caminho_eventos = pasta / "eventos.json"
+    eventos = ler_json(caminho_eventos) if caminho_eventos.exists() else None
+
     melhores = _melhores(candidatos, config.TOP_REAVALIAR)
+
+    # Passo 49: marca quem ficou fora do top; `selecionar` ignora esses quando
+    # a segunda passada está ligada.
+    top = set(melhores)
+    for indice, candidato in enumerate(candidatos):
+        candidato["fora_do_top"] = indice not in top
 
     falhas = 0
     for numero, indice in enumerate(melhores, start=1):
         candidato = candidatos[indice]
-        contexto = _contexto(transcricao, candidato["inicio"], candidato["fim"])
+        contexto = _contexto(transcricao, eventos, candidato["inicio"],
+                             candidato["fim"])
         if not contexto:
             print(f"AVISO: candidato {indice + 1} sem fala no contexto; sem nota_final.")
             falhas += 1

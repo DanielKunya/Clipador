@@ -86,8 +86,12 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
     # Passo 23: o bônus de RISADA entra no filtro e na ordenação; o campo
     # `nota` salvo continua o da IA (o bônus fica em `_bonus`, interno).
     # Passo 34: a nota efetiva é `nota_final` quando existir, senão `nota`.
+    # Passo 49: com a segunda passada ligada, quem ficou fora do top
+    # (`fora_do_top`) é ignorado — a nota antiga não pode passar na frente.
     filtrados = []
     for c in candidatos:
+        if config.SEGUNDA_PASSADA and c.get("fora_do_top"):
+            continue
         copia = dict(c)
         copia["_bonus"] = _bonus_risada(c, eventos)
         if _nota_efetiva(copia) + copia["_bonus"] >= config.NOTA_MINIMA:
