@@ -229,8 +229,9 @@ def executar(video: Path, pasta: Path) -> None:
 
     def filtrar(status, nota_minima, ordenar):
         """Passo 37: aplica o filtro de status/nota e a ordenação, mostrando o
-        primeiro corte visível."""
-        filtros_correntes.update(status=status, nota=nota_minima, ordenar=ordenar)
+        primeiro corte visível. Passo 42: caixa de nota vazia conta como 0."""
+        nota = 0 if nota_minima is None else nota_minima
+        filtros_correntes.update(status=status, nota=nota, ordenar=ordenar)
         indices = _visiveis()
         return _estados(cortes, indices[0] if indices else 0,
                         transcricao, pasta, indices)
@@ -392,7 +393,8 @@ def executar(video: Path, pasta: Path) -> None:
             filtro_status = gr.Dropdown(
                 choices=["todos", "pendente", "aprovado", "descartado"],
                 value="todos", label="Filtrar por status")
-            filtro_nota = gr.Number(value=0, label="Nota mínima", precision=0)
+            filtro_nota = gr.Number(value=0, minimum=0, maximum=10,
+                                    label="Nota mínima", precision=0)
             ordenar_nota = gr.Checkbox(value=False, label="Ordenar por nota")
             contador = gr.Markdown(value=_contador(cortes))
         with gr.Row():
@@ -470,7 +472,7 @@ def executar(video: Path, pasta: Path) -> None:
                                     outputs=saidas)
         demo.load(None, js=ATALHOS_JS)
 
-    demo.launch()  # sem share=True
+    demo.launch(inbrowser=True)  # sem share=True; Passo 42: abre o navegador
 
 
 if __name__ == "__main__":

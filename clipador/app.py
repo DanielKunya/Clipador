@@ -4,8 +4,10 @@ módulos existentes: o processamento chama `main.py` e a revisão chama
 `clipador.revisar`, ambos por subprocess (nada é duplicado aqui)."""
 
 import os
+import socket
 import subprocess
 import sys
+import webbrowser
 from pathlib import Path
 
 import gradio as gr
@@ -21,6 +23,19 @@ from main import ETAPAS  # noqa: E402
 
 PASTA_VIDEOS = RAIZ / "videos"
 EXTENSOES = {".mp4", ".mkv", ".mov"}
+
+# Passo 42: revisões já abertas, `caminho do vídeo -> (processo, porta)`. Se a
+# revisão desse vídeo já está aberta, o app não inicia outra: só traz a janela.
+_REVISOES_ABERTAS: dict[str, tuple[subprocess.Popen, int]] = {}
+
+
+def _porta_livre() -> int:
+    """Passo 42: escolhe uma porta TCP livre (pede uma ao sistema operacional
+    e a libera na hora; o processo de revisão usa essa porta via
+    `GRADIO_SERVER_PORT`)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def _videos() -> list[str]:
@@ -89,19 +104,36 @@ def _processar(caminho_video: str):
 def _abrir_revisao(caminho_video: str):
     """Abre a tela de revisão num processo novo
     (`python -m clipador.revisar <video>`); a tela em si é a de
-    `clipador/revisar.py`, sem duplicação."""
+    `clipador/revisar.py`, sem duplicação. Passo 42: guarda o processo e a
+    porta em `_REVISOES_ABERTAS`; se a revisão desse vídeo já está aberta,
+    não inicia outra — chama `webbrowser.open` no endereço dela."""
     video = Path(caminho_video) if caminho_video else None
     if video is None or not video.exists():
         gr.Warning("Escolha um vídeo primeiro.")
         return
+    chave = str(video.resolve())
+    aberta = _REVISOES_ABERTAS.get(chave)
+    if aberta is not None:
+        processo, porta = aberta
+        if processo.poll() is None:
+            # Já aberta: só traz a janela do navegador para ela.
+            webbrowser.open(f"http://127.0.0.1:{porta}")
+            gr.Info(f"Revisão de {video.name} já estava aberta — "
+                    f"trazendo a janela existente.")
+            return
+        # O processo morreu; remove para poder abrir de novo.
+        del _REVISOES_ABERTAS[chave]
     pasta = pasta_do_video(video)
     if not (pasta / "cortes.json").exists():
         gr.Warning("Este vídeo ainda não tem cortes — processe primeiro "
                    "(cortes.json não existe).")
         return
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    subprocess.Popen([sys.executable, "-m", "clipador.revisar", str(video)],
-                     cwd=RAIZ, env=env)
+    porta = _porta_livre()
+    env = dict(os.environ, PYTHONIOENCODING="utf-8",
+               GRADIO_SERVER_PORT=str(porta))
+    processo = subprocess.Popen([sys.executable, "-m", "clipador.revisar", str(video)],
+                                cwd=RAIZ, env=env)
+    _REVISOES_ABERTAS[chave] = (processo, porta)
     gr.Info(f"Revisão de {video.name} aberta numa nova janela.")
 
 
@@ -121,7 +153,7 @@ def construir_app() -> gr.Blocks:
                          max_lines=40)
 
         seletor.change(_etapa_de, inputs=seletor, outputs=etapa)
-        botao_atualizar.click(lambda: gr.Update(choices=_videos()),
+        botao_atualizar.click(lambda: gr.update(choices=_videos()),
                               inputs=None, outputs=seletor)
         botao_processar.click(_processar, inputs=seletor, outputs=[log, etapa])
         botao_revisar.click(_abrir_revisao, inputs=seletor, outputs=None)
@@ -129,4 +161,4 @@ def construir_app() -> gr.Blocks:
 
 
 if __name__ == "__main__":
-    construir_app().launch()  # sem share=True
+    construir_app().launch(inbrowser=True)  # sem share=True; Passo 42: abre o navegador
