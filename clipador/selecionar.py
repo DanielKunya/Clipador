@@ -1,4 +1,5 @@
-"""Passos 5, 18, 23, 31 e 34: escolhe os cortes (sem IA) e salva `cortes.json`."""
+"""Passos 5, 18, 23, 31, 34 e 50: escolhe os cortes (sem IA) e salva `cortes.json`.
+Passo 50: cada corte copia a `categoria` do candidato (padrão "engracado")."""
 
 from pathlib import Path
 
@@ -156,6 +157,8 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
             "fim": corte["fim"],
             "nota": corte["nota"],
             "motivo": corte["motivo"],
+            # Passo 50: candidatos antigos sem categoria viram "engracado".
+            "categoria": corte.get("categoria", "engracado"),
             "status": "pendente",
             "arquivo": None,
             "titulo": None,

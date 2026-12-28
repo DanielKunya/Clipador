@@ -1,5 +1,7 @@
-"""Passos 8, 19, 20, 24, 29, 36 e 37: tela de revisão completa dos cortes com
-Gradio. Salva status e tempos em cortes.json na hora."""
+"""Passos 8, 19, 20, 24, 29, 36, 37 e 50: tela de revisão completa dos cortes
+com Gradio. Salva status e tempos em cortes.json na hora.
+Passo 50: o radio "Tipo" (engraçado/interessante) vem preenchido com a
+categoria da IA, e Aprovar salva o tipo escolhido."""
 
 import re
 import subprocess
@@ -13,8 +15,13 @@ from clipador.cortar import cortar_um
 from clipador.util import cli, duracao, ler_json, salvar_json
 
 # Passo 29: motivos registrados no `motivo_descarte` ao descartar.
-MOTIVOS_DESCARTE = ["sem graça", "começa tarde", "termina cedo",
-                    "longo demais", "repetido", "outro"]
+# Passo 50: "desinteressante" entrou (mantendo "sem graça").
+MOTIVOS_DESCARTE = ["sem graça", "desinteressante", "começa tarde",
+                    "termina cedo", "longo demais", "repetido", "outro"]
+
+# Passo 50: tipos do radio "Tipo" — (rótulo, valor). O valor gravado em
+# cortes.json é o segundo elemento ("engracado"/"interessante").
+TIPOS_CORTE = [("Engraçado", "engracado"), ("Interessante", "interessante")]
 
 # Passo 37: segundos de contexto antes e depois no botão
 # "Assistir 10s antes e depois".
@@ -185,7 +192,8 @@ def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
     if not indices:
         return (
             gr.Dropdown(choices=[], value=None, label="Cortes"),
-            None, None, "(nenhum corte com esse filtro)", "(sem falas no trecho)",
+            None, None, "(nenhum corte com esse filtro)", None,
+            "(sem falas no trecho)",
             0, 0, _contador(cortes),
         )
     if indice not in indices:
@@ -196,6 +204,9 @@ def _estados(cortes: list[dict], indice: int, transcricao: dict, pasta: Path,
         _miniatura(corte, pasta),
         _video(corte),
         _info(corte),
+        # Passo 50: o radio "Tipo" vem com a categoria da IA (cortes antigos
+        # sem categoria começam em "engracado").
+        corte.get("categoria", "engracado"),
         _falas(corte, transcricao),
         corte["inicio"],
         corte["fim"],
@@ -266,7 +277,11 @@ def executar(video: Path, pasta: Path) -> None:
         proximo = _proximo_pendente(cortes, int(indice), indices)
         return _estados(cortes, proximo, transcricao, pasta, indices)
 
-    def aprovar(indice):
+    def aprovar(indice, tipo):
+        # Passo 50: o radio "Tipo" salva a categoria escolhida na revisão.
+        corte = cortes[int(indice)]
+        if tipo:
+            corte["categoria"] = tipo
         return _avaliar(indice, "aprovado")
 
     def descartar(indice, motivo):
@@ -465,6 +480,12 @@ def executar(video: Path, pasta: Path) -> None:
                                           label="Prévia (10s antes e depois)")
             with gr.Column():
                 info = gr.Textbox(value=_info(cortes[0]), label="Nota e motivo")
+                # Passo 50: tipo do corte, preenchido com a categoria da IA;
+                # Aprovar salva o valor escolhido.
+                campo_tipo = gr.Radio(
+                    choices=TIPOS_CORTE,
+                    value=cortes[0].get("categoria", "engracado"),
+                    label="Tipo")
                 falas = gr.Textbox(value=_falas(cortes[0], transcricao),
                                    # Passo 45: explica que a caixa serve para
                                    # corrigir palavras antes das legendas.
@@ -500,11 +521,11 @@ def executar(video: Path, pasta: Path) -> None:
             # Passo 37: assistir o trecho com 10s de contexto antes e depois.
             botao_preview = gr.Button("Assistir 10s antes e depois")
 
-        saidas = [lista, miniatura, player, info, falas, campo_inicio, campo_fim,
-                  contador]
+        saidas = [lista, miniatura, player, info, campo_tipo, falas, campo_inicio,
+                  campo_fim, contador]
 
         lista.change(ao_trocar, inputs=lista, outputs=saidas)
-        botao_aprovar.click(aprovar, inputs=lista, outputs=saidas)
+        botao_aprovar.click(aprovar, inputs=[lista, campo_tipo], outputs=saidas)
         botao_descartar.click(descartar, inputs=[lista, motivo_descarte], outputs=saidas)
         botao_refazer.click(refazer, inputs=[lista, campo_inicio, campo_fim], outputs=saidas)
         botao_manual.click(adicionar_manual,

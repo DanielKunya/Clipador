@@ -1,6 +1,7 @@
-"""Passos 22 e 29: mede a qualidade das avaliacoes — taxa de aprovacao (so
+"""Passos 22, 29 e 50: mede a qualidade das avaliacoes — taxa de aprovacao (so
 cortes da IA), momentos perdidos (cortes manuais), percentual que precisou de
-ajuste e contagem por motivo de descarte."""
+ajuste, contagem por motivo de descarte e aprovados/descartados por categoria
+(Passo 50)."""
 
 from pathlib import Path
 
@@ -18,6 +19,24 @@ def _contar(cortes: list[dict]) -> dict:
         if status in contagem:
             contagem[status] += 1
     return contagem
+
+
+def _contar_por_categoria(cortes: list[dict]) -> dict:
+    """Passo 50: aprovados e descartados por categoria (cortes manuais ficam
+    fora, como em `_contar`). Cortes antigos sem categoria contam como
+    "engracado"."""
+    por_categoria: dict = {}
+    for corte in cortes:
+        if corte.get("origem") == "manual":
+            continue
+        status = corte.get("status")
+        if status not in ("aprovado", "descartado"):
+            continue
+        categoria = corte.get("categoria", "engracado")
+        contagem = por_categoria.setdefault(categoria, {"aprovado": 0,
+                                                        "descartado": 0})
+        contagem[status] += 1
+    return por_categoria
 
 
 def _momentos_perdidos(cortes: list[dict]) -> int:
@@ -72,9 +91,19 @@ def _texto_motivos(motivos: dict) -> str:
     return ", ".join(f"{m}={q}" for m, q in sorted(motivos.items()))
 
 
+def _texto_por_categoria(por_categoria: dict) -> str:
+    """Passo 50: aprovados/descartados por categoria, no formato
+    "engracado 2/1, interessante 0/0" (aprovados/descartados)."""
+    if not por_categoria:
+        return "nenhuma"
+    return ", ".join(f"{categoria} {c['aprovado']}/{c['descartado']}"
+                     for categoria, c in sorted(por_categoria.items()))
+
+
 def _texto_linha(nome: str, contagem: dict, manuais: int, total_ia: int,
-                 ajustados: int, motivos: dict) -> str:
-    """Passo 29: uma linha de resumo (usada por vídeo e no TOTAL)."""
+                 ajustados: int, motivos: dict, por_categoria: dict) -> str:
+    """Passo 29: uma linha de resumo (usada por vídeo e no TOTAL). Passo 50:
+    mostra também os aprovados/descartados por categoria."""
     ajuste = ajustados / total_ia if total_ia else None
     taxa = _taxa(contagem["aprovado"], contagem["descartado"])
     return (f"{nome}: "
@@ -84,7 +113,8 @@ def _texto_linha(nome: str, contagem: dict, manuais: int, total_ia: int,
             f"taxa={_texto_taxa(taxa)} "
             f"manuais={manuais} "
             f"ajuste={_texto_percentual(ajuste)} "
-            f"motivos={_texto_motivos(motivos)}")
+            f"motivos={_texto_motivos(motivos)} "
+            f"por_categoria={_texto_por_categoria(por_categoria)}")
 
 
 def executar() -> None:
@@ -98,6 +128,8 @@ def executar() -> None:
     total_ia = 0
     total_ajustados = 0
     motivos_total: dict = {}
+    # Passo 50: aprovados/descartados por categoria somados entre os vídeos.
+    por_categoria_total: dict = {}
     encontrou = False
     for caminho in sorted(pasta_saida.glob("*/cortes.json")):
         cortes = ler_json(caminho)
@@ -106,6 +138,7 @@ def executar() -> None:
         manuais = _momentos_perdidos(cortes)
         ajustados = sum(1 for c in ia if c.get("ajustado_manualmente"))
         motivos = _motivos_descarte(cortes)
+        por_categoria = _contar_por_categoria(cortes)
         for chave in total:
             total[chave] += contagem[chave]
         total_manuais += manuais
@@ -113,16 +146,21 @@ def executar() -> None:
         total_ajustados += ajustados
         for motivo, quantidade in motivos.items():
             motivos_total[motivo] = motivos_total.get(motivo, 0) + quantidade
+        for categoria, contagem_categoria in por_categoria.items():
+            soma = por_categoria_total.setdefault(
+                categoria, {"aprovado": 0, "descartado": 0})
+            for chave in ("aprovado", "descartado"):
+                soma[chave] += contagem_categoria[chave]
         encontrou = True
         print(_texto_linha(caminho.parent.name, contagem, manuais, len(ia),
-                           ajustados, motivos))
+                           ajustados, motivos, por_categoria))
 
     if not encontrou:
         print("Nenhum corte encontrado em saida/*/cortes.json.")
         return
 
     print(_texto_linha("TOTAL", total, total_manuais, total_ia,
-                       total_ajustados, motivos_total))
+                       total_ajustados, motivos_total, por_categoria_total))
 
 
 if __name__ == "__main__":

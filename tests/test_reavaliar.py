@@ -1,7 +1,8 @@
 """Teste do Passo 34: segunda passada — melhores candidatos, contexto de 30 s,
-nota final (média), validação 0-10 e desligar com SEGUNDA_PASSADA = False.
+nota final, validação 0-10 e desligar com SEGUNDA_PASSADA = False.
 Passo 49: eventos no contexto, `>>` no trecho, campos antigos apagados e
-`fora_do_top`."""
+`fora_do_top`. Passo 50: `graca` virou `valor`, `nota_final` ponderada e a
+categoria vai na mensagem do usuário."""
 
 import json
 
@@ -134,15 +135,18 @@ def test_prompt_pede_para_avaliar_so_as_linhas_com_setas():
 # --- notas ---
 
 def test_nota_valida_so_entre_0_e_10():
-    assert _nota_valida(Resposta(graca=0, faz_sentido=10, preparacao=5))
-    assert not _nota_valida(Resposta(graca=-1, faz_sentido=5, preparacao=5))
-    assert not _nota_valida(Resposta(graca=5, faz_sentido=11, preparacao=5))
+    assert _nota_valida(Resposta(valor=0, faz_sentido=10, preparacao=5))
+    assert not _nota_valida(Resposta(valor=-1, faz_sentido=5, preparacao=5))
+    assert not _nota_valida(Resposta(valor=5, faz_sentido=11, preparacao=5))
 
 
-def test_nota_final_e_a_media_com_uma_casa():
-    assert _nota_final(Resposta(graca=8, faz_sentido=7, preparacao=6)) == 7.0
-    assert _nota_final(Resposta(graca=9, faz_sentido=8, preparacao=7)) == 8.0
-    assert _nota_final(Resposta(graca=10, faz_sentido=9, preparacao=8)) == 9.0
+def test_nota_final_ponderada_com_uma_casa():
+    # Passo 50: 0.6*valor + 0.2*faz_sentido + 0.2*preparacao.
+    assert _nota_final(Resposta(valor=8, faz_sentido=7, preparacao=6)) == 7.4
+    assert _nota_final(Resposta(valor=9, faz_sentido=8, preparacao=7)) == 8.4
+    assert _nota_final(Resposta(valor=10, faz_sentido=9, preparacao=8)) == 9.4
+    # Teste do spec: valor 2, sentido 9, preparação 9 dá 4.8.
+    assert _nota_final(Resposta(valor=2, faz_sentido=9, preparacao=9)) == 4.8
 
 
 # --- executar ---
@@ -165,7 +169,7 @@ def test_executar_desligado_nao_mexa_nem_escreve(tmp_path):
 def _fake_ollama(monkeypatch):
     """Passo 49: simula uma resposta válida da IA sem tocar o Ollama."""
     class Mensagem:
-        content = '{"graca": 8, "faz_sentido": 7, "preparacao": 6}'
+        content = '{"valor": 8, "faz_sentido": 7, "preparacao": 6}'
 
     class RespostaChat:
         message = Mensagem()
@@ -186,19 +190,22 @@ def test_executar_apaga_campos_antigos_e_marca_fora_do_top(tmp_path, monkeypatch
     candidatos.write_text(json.dumps([
         {"inicio": 40.0, "fim": 50.0, "nota": 9, "motivo": "a"},
         {"inicio": 100.0, "fim": 110.0, "nota": 3, "motivo": "b",
-         "nota_final": 9.9, "nota_graca": 10, "fora_do_top": False},
+         "nota_final": 9.9, "nota_graca": 10, "nota_valor": 10,
+         "fora_do_top": False},
     ]), encoding="utf-8")
 
     executar(tmp_path / "video.mp4", tmp_path)
 
     salvos = ler_json(candidatos)
-    # O melhor foi reavaliado: média de 8, 7 e 6.
-    assert salvos[0]["nota_final"] == 7.0
+    # O melhor foi reavaliado: 0.6*8 + 0.2*7 + 0.2*6 = 7.4 (Passo 50).
+    assert salvos[0]["nota_final"] == 7.4
     assert salvos[0]["fora_do_top"] is False
+    assert salvos[0]["nota_valor"] == 8
     # O outro ficou fora do top e as notas de uma execução anterior sumiram.
     assert salvos[1]["fora_do_top"] is True
     assert "nota_final" not in salvos[1]
     assert "nota_graca" not in salvos[1]
+    assert "nota_valor" not in salvos[1]
 
 
 def test_executar_usa_eventos_no_contexto(tmp_path, monkeypatch):
@@ -207,7 +214,7 @@ def test_executar_usa_eventos_no_contexto(tmp_path, monkeypatch):
     vistos = []
 
     class Mensagem:
-        content = '{"graca": 8, "faz_sentido": 7, "preparacao": 6}'
+        content = '{"valor": 8, "faz_sentido": 7, "preparacao": 6}'
 
     class RespostaChat:
         message = Mensagem()
@@ -228,7 +235,9 @@ def test_executar_usa_eventos_no_contexto(tmp_path, monkeypatch):
 
     executar(tmp_path / "video.mp4", tmp_path)
 
-    assert vistos == ["\n".join([
+    # Passo 50: a mensagem da IA começa com a categoria do trecho (o candidato
+    # não tem `categoria`, então vale o padrão "engracado").
+    assert vistos == ["Categoria do trecho: engracado\n\n" + "\n".join([
         ">> L1 fala dois",
         ">> L2 *RISADA*",
         "L3 fala três",

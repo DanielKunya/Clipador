@@ -1,5 +1,6 @@
 """Teste do Passo 29: corte manual em revisar.py e métricas em avaliacao.py
-(taxa só da IA, momentos perdidos, % de ajuste e motivos de descarte)."""
+(taxa só da IA, momentos perdidos, % de ajuste e motivos de descarte).
+Passo 50: motivo "desinteressante" e aprovados/descartados por categoria."""
 
 import pytest
 
@@ -10,6 +11,7 @@ pytest.importorskip("gradio")
 from clipador.avaliacao import (
     executar,
     _contar,
+    _contar_por_categoria,
     _momentos_perdidos,
     _motivos_descarte,
     _percentual_ajuste,
@@ -47,8 +49,10 @@ def test_corte_manual_tem_origem_manual_aprovado_nota_10():
 
 
 def test_lista_de_motivos_de_descarte():
-    assert MOTIVOS_DESCARTE == ["sem graça", "começa tarde", "termina cedo",
-                                "longo demais", "repetido", "outro"]
+    # Passo 50: "desinteressante" entrou, mantendo "sem graça".
+    assert MOTIVOS_DESCARTE == ["sem graça", "desinteressante", "começa tarde",
+                                "termina cedo", "longo demais", "repetido",
+                                "outro"]
 
 
 def test_contar_ignora_cortes_manuais():
@@ -60,6 +64,23 @@ def test_contar_ignora_cortes_manuais():
     ]
     contagem = _contar(cortes)
     assert contagem == {"aprovado": 1, "descartado": 1, "pendente": 1}
+
+
+def test_contar_por_categoria():
+    # Passo 50: aprovados/descartados por categoria; manual fica fora,
+    # pendente não conta e corte sem categoria (antigo) é "engracado".
+    cortes = [
+        _corte(1, 0.0, 10.0, "aprovado", categoria="engracado"),
+        _corte(2, 10.0, 20.0, "aprovado", categoria="interessante"),
+        _corte(3, 20.0, 30.0, "descartado", categoria="interessante"),
+        _corte(4, 30.0, 40.0, "descartado"),
+        _corte(5, 40.0, 50.0, "pendente", categoria="engracado"),
+        _corte(6, 50.0, 60.0, "aprovado", origem="manual"),
+    ]
+    assert _contar_por_categoria(cortes) == {
+        "engracado": {"aprovado": 1, "descartado": 1},
+        "interessante": {"aprovado": 1, "descartado": 1},
+    }
 
 
 def test_percentual_ajuste_e_momentos_perdidos():
@@ -94,8 +115,9 @@ def test_executar_imprime_taxa_so_da_ia_e_demais_metricas(
     pasta = tmp_path / "saida" / "video1"
     pasta.mkdir(parents=True)
     cortes = [
-        _corte(1, 0.0, 10.0, "aprovado"),
-        _corte(2, 10.0, 20.0, "descartado", motivo_descarte="começa tarde"),
+        _corte(1, 0.0, 10.0, "aprovado", categoria="engracado"),
+        _corte(2, 10.0, 20.0, "descartado", motivo_descarte="começa tarde",
+               categoria="interessante"),
         _corte(3, 20.0, 30.0, "aprovado", origem="manual", motivo="melhor momento"),
         _corte(4, 30.0, 40.0, "pendente"),
     ]
@@ -110,8 +132,11 @@ def test_executar_imprime_taxa_so_da_ia_e_demais_metricas(
     assert "manuais=1" in texto
     assert "ajuste=0%" in texto
     assert "motivos=começa tarde=1" in texto
+    # Passo 50: aprovados/descartados por categoria (manual e pendente fora).
+    assert "por_categoria=engracado 1/0, interessante 0/1" in texto
     assert "TOTAL:" in texto
     assert "taxa=50%" in texto
     assert "manuais=1" in texto
+    assert "por_categoria=engracado 1/0, interessante 0/1" in texto
     # O cortes.json não foi alterado pela avaliação.
     assert ler_json(pasta / "cortes.json") == cortes

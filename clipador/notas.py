@@ -1,4 +1,4 @@
-"""Passos 4, 19, 30 e 35: a IA dá notas para os trechos e salva `candidatos.json`.
+"""Passos 4, 19, 30, 35 e 50: a IA dá notas para os trechos e salva `candidatos.json`.
 
 Passo 30: as linhas do bloco são numeradas (`L1 texto`, `L2 *RISADA*`) e a IA
 devolve `linha_inicio`/`linha_fim` (inteiros); o Python converte para segundos.
@@ -6,9 +6,12 @@ O formato de `candidatos.json` NÃO muda.
 
 Passo 35: entra no bloco todo segmento que CRUZA a borda (`seg.fim >
 bloco_inicio` e `seg.inicio < bloco_fim`) e os trechos são validados pelos
-limites das linhas enviadas, não pelos limites do bloco."""
+limites das linhas enviadas, não pelos limites do bloco.
+
+Passo 50: cada candidato ganha a `categoria` ("engracado" ou "interessante")."""
 
 from pathlib import Path
+from typing import Literal
 
 import ollama
 from pydantic import BaseModel
@@ -19,6 +22,7 @@ from clipador.util import cli, ler_json, salvar_json
 PROMPT = """Você seleciona momentos engraçados de um vídeo. Cada linha começa com o seu número: L1, L2, L3, ...
 Procure: reações exageradas, quedas e erros inesperados, zoeira entre pessoas, respostas absurdas, *RISADA* e *GRITO*.
 Cada trecho deve incluir a preparação e o desfecho e durar entre 10 e 60 segundos (conte as linhas entre o começo e o fim).
+Categoria: engracado: reações, erros, zoeira. interessante: dica do jogo, história com começo e fim, opinião que gera conversa. A nota mede a força do trecho dentro da categoria.
 Responda com linha_inicio e linha_fim: os números inteiros das linhas L<n> que marcam o começo e o fim do trecho.
 Use somente linhas que existem no bloco; o sistema converte as linhas em segundos.
 Nota: 0-3 sem graça, 4-5 fraco, 6-7 bom, 8-10 muito engraçado.
@@ -31,6 +35,9 @@ class Trecho(BaseModel):
     linha_fim: int
     nota: int
     motivo: str
+    # Passo 50: engracado (reações, erros, zoeira) ou interessante (dicas,
+    # histórias, opiniões).
+    categoria: Literal["engracado", "interessante"] = "engracado"
 
 
 class Resposta(BaseModel):
@@ -206,8 +213,10 @@ def executar(video: Path, pasta: Path) -> None:
             # podem ultrapassar o bloco porque segmentos cruzam a borda.
             if _validar(inicio, fim, trecho.nota, times[0][0], times[-1][1]):
                 # Passo 30: o formato de candidatos.json NÃO muda.
+                # Passo 50: categoria acompanha o candidato.
                 candidatos.append({"inicio": inicio, "fim": fim,
-                                   "nota": trecho.nota, "motivo": trecho.motivo})
+                                   "nota": trecho.nota, "motivo": trecho.motivo,
+                                   "categoria": trecho.categoria})
             else:
                 print(f"Trecho inválido descartado: {trecho.model_dump()} "
                       f"(convertido para {inicio:.1f}-{fim:.1f})")

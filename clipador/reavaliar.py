@@ -1,9 +1,12 @@
-"""Passo 34: segunda passada nos finalistas — a IA reavalia os melhores
-candidatos e grava `nota_final` (média de três notas) em `candidatos.json`.
+"""Passos 34 e 50: segunda passada nos finalistas — a IA reavalia os melhores
+candidatos e grava `nota_final` em `candidatos.json`.
 
-As três notas ficam em `nota_graca`, `nota_faz_sentido` e `nota_preparacao`.
-O campo `nota` original é preservado; `selecionar` usa `nota_final` quando
-ele existir."""
+Passo 50: `nota_graca` virou `nota_valor` (o quanto o trecho é bom dentro da
+categoria dele) e `nota_final = round(0.6*valor + 0.2*faz_sentido +
+0.2*preparacao, 1)`. A categoria do candidato vai na mensagem do usuário.
+Os campos antigos (`nota_graca`) continuam em `CAMPOS_SEGUNDA_PASSADA` para
+serem apagados/migrados. O campo `nota` original é preservado; `selecionar`
+usa `nota_final` quando ele existir."""
 
 from pathlib import Path
 
@@ -17,19 +20,21 @@ PROMPT = """Você avalia trechos de um vídeo já selecionados por outro sistema
 Recebe as falas de um trecho com 30 segundos de contexto antes e depois, em linhas numeradas (L1, L2, ...).
 Avalie SOMENTE as linhas que começam com >>. As outras são contexto.
 Dê três notas inteiras de 0 a 10:
-- graca: o quão engraçado é o trecho em si (o contexto só ajuda a entender);
+- valor: o quanto o trecho é bom dentro da categoria dele (o contexto só ajuda a entender);
 - faz_sentido: dá para entender e aproveitar o trecho sozinho, sem ver o resto do vídeo?
 - preparacao: o trecho tem preparação e desfecho completos (começo, meio e fim)?
 Responda somente com as três notas."""
 
 # Passo 49: campos gravados pela segunda passada; apagados no começo de
 # `executar` para uma execução anterior não contaminar a atual.
-CAMPOS_SEGUNDA_PASSADA = ("nota_final", "nota_graca", "nota_faz_sentido",
-                          "nota_preparacao", "fora_do_top")
+# Passo 50: `nota_graca` (antigo) continua na lista para ser apagado junto.
+CAMPOS_SEGUNDA_PASSADA = ("nota_final", "nota_graca", "nota_valor",
+                          "nota_faz_sentido", "nota_preparacao", "fora_do_top")
 
 
 class Resposta(BaseModel):
-    graca: int
+    # Passo 50: `graca` virou `valor` (bom dentro da categoria do trecho).
+    valor: int
     faz_sentido: int
     preparacao: int
 
@@ -67,12 +72,13 @@ def _contexto(transcricao: dict, eventos: list[dict] | None,
 
 def _nota_valida(resposta: Resposta) -> bool:
     return all(0 <= nota <= 10
-               for nota in (resposta.graca, resposta.faz_sentido, resposta.preparacao))
+               for nota in (resposta.valor, resposta.faz_sentido, resposta.preparacao))
 
 
 def _nota_final(resposta: Resposta) -> float:
-    """Média das três notas, com uma casa decimal."""
-    return round((resposta.graca + resposta.faz_sentido + resposta.preparacao) / 3, 1)
+    """Passo 50: valor pesa mais (0.6); sentido e preparação pesam 0.2 cada."""
+    return round(0.6 * resposta.valor + 0.2 * resposta.faz_sentido
+                 + 0.2 * resposta.preparacao, 1)
 
 
 def executar(video: Path, pasta: Path) -> None:
@@ -112,6 +118,10 @@ def executar(video: Path, pasta: Path) -> None:
             falhas += 1
             continue
 
+        # Passo 50: a categoria do candidato vai na mensagem do usuário.
+        categoria = candidato.get("categoria", "engracado")
+        mensagem = f"Categoria do trecho: {categoria}\n\n{contexto}"
+
         resposta = None
         for tentativa in range(3):
             try:
@@ -119,7 +129,7 @@ def executar(video: Path, pasta: Path) -> None:
                     model=config.MODELO_IA,
                     messages=[
                         {"role": "system", "content": PROMPT},
-                        {"role": "user", "content": contexto},
+                        {"role": "user", "content": mensagem},
                     ],
                     format=Resposta.model_json_schema(),
                     think=False,
@@ -138,13 +148,14 @@ def executar(video: Path, pasta: Path) -> None:
             falhas += 1
             continue
 
-        # Passo 34: grava as três notas e a média; preserva `nota` e `motivo`.
-        candidato["nota_graca"] = resposta.graca
+        # Passo 34: grava as três notas e a `nota_final`; preserva `nota` e
+        # `motivo`. Passo 50: `nota_graca` virou `nota_valor`.
+        candidato["nota_valor"] = resposta.valor
         candidato["nota_faz_sentido"] = resposta.faz_sentido
         candidato["nota_preparacao"] = resposta.preparacao
         candidato["nota_final"] = _nota_final(resposta)
         print(f"Candidato {numero}/{len(melhores)} reavaliado: "
-              f"graça {resposta.graca}, sentido {resposta.faz_sentido}, "
+              f"valor {resposta.valor}, sentido {resposta.faz_sentido}, "
               f"preparação {resposta.preparacao} -> nota_final {candidato['nota_final']}")
 
     salvar_json(pasta / "candidatos.json", candidatos)
