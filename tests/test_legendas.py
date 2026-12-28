@@ -1,10 +1,23 @@
-"""Passo 36: agrupamento por pausa e destaque palavra a palavra nas legendas."""
+"""Passo 36: agrupamento por pausa e destaque palavra a palavra nas legendas.
+Passo 56: `executar` apaga os verticais de execuções anteriores."""
+
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
 pysubs2 = pytest.importorskip("pysubs2")
 
+import clipador.legendas as legendas  # noqa: E402
+import clipador.util as util  # noqa: E402
 from clipador.legendas import COR_AMARELO, _agrupar, _criar_ass  # noqa: E402
+from clipador.util import salvar_json  # noqa: E402
 
 
 def _palavras():
@@ -101,3 +114,69 @@ def test_passo46_grupo_novo_quando_passa_o_limite_de_letras():
     grupos = _agrupar(palavras)
     assert [[p[2] for p in g] for g in grupos] == [
         ["abcde", "fghij", "klmno"], ["pqrst", "uvwx"]]
+
+
+# --- Passo 56: executar apaga verticais antigos ------------------------------
+
+def _preparar_pasta(pasta: Path) -> Path:
+    """cortes.json + transcricao.json + um clipe existente; devolve o clipe."""
+    clipe = pasta / "clipe.mp4"
+    clipe.write_bytes(b"x")
+    salvar_json(pasta / "cortes.json", [
+        {"id": 1, "status": "aprovado", "arquivo": str(clipe),
+         "inicio": 0.0, "fim": 5.0},
+        {"id": 2, "status": "descartado", "arquivo": str(clipe),
+         "inicio": 0.0, "fim": 5.0},
+    ])
+    salvar_json(pasta / "transcricao.json", {"duracao": 5.0, "segmentos": []})
+    return clipe
+
+
+def test_executar_apaga_verticais_de_execucoes_anteriores(tmp_path, monkeypatch):
+    # Passo 56: corte_002 (não aprovado mais) some; corte_001 é regravado;
+    # arquivos que não são corte_*.mp4 ficam.
+    clipe = _preparar_pasta(tmp_path)
+    verticais = tmp_path / "verticais"
+    verticais.mkdir()
+    (verticais / "corte_001.mp4").write_bytes(b"velho")
+    (verticais / "corte_002.mp4").write_bytes(b"velho")
+    (verticais / "outro.txt").write_text("nao eh corte")
+
+    comandos = []
+
+    def falso_run(cmd, **kwargs):
+        # FFmpeg falso: grava o arquivo de destino (o .tmp.mp4) com conteúdo.
+        comandos.append(cmd)
+        Path(cmd[-1]).write_bytes(b"novo")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(legendas.subprocess, "run", falso_run)
+    monkeypatch.setattr(util, "tem_nvenc", lambda: True)
+
+    legendas.executar(tmp_path / "video.mp4", tmp_path)
+
+    assert (verticais / "corte_001.mp4").exists()
+    assert not (verticais / "corte_002.mp4").exists()
+    assert (verticais / "outro.txt").exists()
+    assert (verticais / "corte_001.mp4").read_bytes() == b"novo"
+    # Passo 56: o codec vem de util._args_codec (aqui, com NVENC).
+    cmd = comandos[0]
+    assert "-c:v" in cmd and "h264_nvenc" in cmd
+    assert "-c:a" in cmd and cmd[cmd.index("-c:a") + 1] == "copy"
+
+
+def test_executar_avisa_corte_sem_clipe(tmp_path, monkeypatch, capsys):
+    # Passo 19 continua valendo: corte aprovado sem arquivo pula com aviso.
+    _preparar_pasta(tmp_path)
+    salvar_json(tmp_path / "cortes.json", [
+        {"id": 1, "status": "aprovado", "arquivo": None,
+         "inicio": 0.0, "fim": 5.0},
+    ])
+
+    def explode(cmd, **kwargs):
+        raise AssertionError("não deveria chamar o FFmpeg sem clipe")
+
+    monkeypatch.setattr(legendas.subprocess, "run", explode)
+
+    legendas.executar(tmp_path / "video.mp4", tmp_path)
+    assert "AVISO: corte 1 sem clipe" in capsys.readouterr().out

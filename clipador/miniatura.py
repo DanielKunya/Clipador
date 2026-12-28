@@ -1,4 +1,5 @@
-"""Passo 10: miniatura por corte — o quadro mais nítido com o título escrito."""
+"""Passos 10, 44 e 56: miniatura por corte — o quadro mais nítido com o
+título escrito."""
 
 import subprocess
 from pathlib import Path
@@ -75,7 +76,12 @@ def gerar_uma(video: Path, pasta: Path, corte: dict) -> None:
 
     titulo = (corte.get("titulo") or "").strip()
     if titulo:
-        fonte = ImageFont.truetype(FONTE, 64)
+        # Passo 56: se a fonte não existir (fora do Windows), cai para a
+        # fonte padrão do Pillow em vez de parar o corte.
+        if Path(FONTE).exists():
+            fonte = ImageFont.truetype(FONTE, 64)
+        else:
+            fonte = ImageFont.load_default(64)
         # Quebra em até 2 linhas na palavra mais próxima do meio.
         palavras = titulo.split()
         linhas = [titulo]
@@ -109,7 +115,12 @@ def executar(video: Path, pasta: Path) -> None:
     for corte in cortes:
         if corte["status"] == "descartado":
             continue
-        gerar_uma(video, pasta, corte)
+        # Passo 56: um corte com problema (quadro corrompido, erro do FFmpeg)
+        # não pode parar a miniatura dos outros — avisa e segue.
+        try:
+            gerar_uma(video, pasta, corte)
+        except Exception as exc:
+            print(f"AVISO: corte {corte.get('id')} sem miniatura: {exc}")
 
 
 if __name__ == "__main__":

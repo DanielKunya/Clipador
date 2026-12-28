@@ -1,5 +1,5 @@
-"""Passos 6, 9, 10, 13, 16, 17, 25, 26, 40 e 52: roda as etapas de um vídeo (ou de uma
-pasta inteira) e retoma de onde parou usando `progresso.json`."""
+"""Passos 6, 9, 10, 13, 16, 17, 25, 26, 40, 48, 52, 55 e 56: roda as etapas de um
+vídeo (ou de uma pasta inteira) e retoma de onde parou usando `progresso.json`."""
 
 import logging
 import os
@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from clipador.transcrever import _avisar_config_mudou
 from clipador.util import (
     ler_json,
     ler_progresso,
@@ -269,6 +270,12 @@ def processar_video(video: Path, refazer: str | None = None) -> dict:
         for etapa in pendentes:
             progresso.pop(etapa, None)
         inicio = ETAPAS.index(refazer)
+
+    # Passo 56: se a configuração que afeta áudio/transcrição mudou desde a
+    # última transcrição, avisa para refazer com `--refazer audio`. Com
+    # `--refazer audio` a transcrição já foi apagada acima, então não avisa.
+    if (pasta / "transcricao.json").exists():
+        _avisar_config_mudou(pasta)
 
     # Passo 25: se alguma etapa vai rodar, apaga concluido.txt antes de começar —
     # assim uma falha no meio do caminho não deixa o vídeo marcado como concluído.

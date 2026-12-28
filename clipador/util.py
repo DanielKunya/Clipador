@@ -69,19 +69,39 @@ _NVENC = None
 
 
 def tem_nvenc() -> bool:
-    """Passo 39: o FFmpeg instalado tem o encoder `h264_nvenc` (GPU NVIDIA)?
-    Sem FFmpeg ou sem o encoder, devolve False (quem chama decide o que fazer)."""
+    """Passos 39 e 56: testa a GPU de verdade — codifica 1 quadro com
+    `h264_nvenc` e joga o resultado no nulo (nenhum arquivo é gravado). Ter o
+    encoder na lista (`ffmpeg -encoders`) não bastava: placa com driver quebrado
+    também "tem" o encoder. Sem FFmpeg ou sem GPU utilizável, devolve False
+    (quem chama decide o que fazer)."""
     global _NVENC
     if _NVENC is None:
         try:
-            saida = subprocess.run(
-                ["ffmpeg", "-hide_banner", "-encoders"],
-                check=True, capture_output=True, text=True,
-            ).stdout
-            _NVENC = "h264_nvenc" in saida
+            resultado = subprocess.run(
+                [
+                    "ffmpeg", "-hide_banner",
+                    "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25",
+                    "-frames:v", "1",
+                    "-c:v", "h264_nvenc",
+                    "-f", "null", "-",
+                ],
+                check=True, capture_output=True,
+            )
+            _NVENC = resultado.returncode == 0
         except (OSError, subprocess.SubprocessError):
             _NVENC = False
     return _NVENC
+
+
+def _args_codec() -> list[str]:
+    """Passo 39: usa `h264_nvenc` quando há GPU NVIDIA com NVENC; sem NVENC,
+    cai para `libx264` (CPU), com qualidade equivalente (crf 23). Passo 56:
+    mora em `util.py` e é usado por `cortar`, `legendas` e `compilar`."""
+    if tem_nvenc():
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23",
+                "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p"]
 
 
 def duracao(video: Path) -> float:

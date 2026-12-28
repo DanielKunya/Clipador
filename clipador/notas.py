@@ -61,14 +61,17 @@ def _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim):
     """Passo 30: linhas do bloco numeradas por ordem de tempo: `L1 texto`,
     `L2 *RISADA*`, ... Retorna `(linhas, times)`: `linhas` é a lista de strings
     numeradas enviada à IA; `times[i]` é o par `(inicio, fim)` em segundos da
-    linha `L{i+1}`."""
+    linha `L{i+1}`. Passo 56: eventos que cruzam a borda do bloco também entram.
+    """
     itens = []
     for seg in transcricao["segmentos"]:
         # Passo 35: segmentos que cruzam a borda do bloco também entram.
         if seg["fim"] > bloco_inicio and seg["inicio"] < bloco_fim:
             itens.append((seg["inicio"], seg["fim"], seg["texto"].strip()))
     for ev in eventos:
-        if ev["inicio"] >= bloco_inicio and ev["inicio"] < bloco_fim:
+        # Passo 56: eventos que cruzam a borda do bloco também entram
+        # (mesmo critério dos segmentos, acima).
+        if ev["fim"] > bloco_inicio and ev["inicio"] < bloco_fim:
             itens.append((ev["inicio"], ev["fim"], f"*{ev['tipo']}*"))
     itens.sort(key=lambda item: item[0])
     linhas, times = [], []

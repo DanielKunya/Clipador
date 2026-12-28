@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from clipador.util import cli, ler_json, salvar_json
+from clipador.util import _args_codec, cli, ler_json, salvar_json
 
 FILTRO_UNICO = ("scale=1920:1080:force_original_aspect_ratio=decrease,"
                 "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1")
@@ -45,7 +45,7 @@ def executar(video: Path, pasta: Path) -> None:
             [
                 "ffmpeg", "-y", "-i", str(origem),
                 "-vf", FILTRO_UNICO,
-                "-c:v", "h264_nvenc", "-cq", "23", "-pix_fmt", "yuv420p",
+                *_args_codec(),
                 "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
                 str(tmp),
             ],

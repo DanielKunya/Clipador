@@ -1,4 +1,5 @@
-"""Passos 11, 19, 27 e 36: legendas ASS e vídeo vertical 1080x1920 dos cortes aprovados."""
+"""Passos 11, 19, 27, 36 e 56: legendas ASS e vídeo vertical 1080x1920 dos
+cortes aprovados."""
 
 import subprocess
 from pathlib import Path
@@ -6,7 +7,7 @@ from pathlib import Path
 import pysubs2
 
 import config
-from clipador.util import cli, ler_json
+from clipador.util import _args_codec, cli, ler_json
 
 FILTRO_VERTICAL = (
     "[0:v]split[a][b];"
@@ -115,6 +116,10 @@ def executar(video: Path, pasta: Path) -> None:
     transcricao = ler_json(pasta / "transcricao.json")
     pasta_verticais = pasta / "verticais"
     pasta_verticais.mkdir(parents=True, exist_ok=True)
+    # Passo 56: apaga os verticais de execuções anteriores — um corte que não
+    # está mais aprovado (ou não existe mais) não pode continuar na pasta.
+    for antigo in pasta_verticais.glob("corte_*.mp4"):
+        antigo.unlink()
 
     for corte in cortes:
         if corte["status"] != "aprovado":
@@ -137,7 +142,7 @@ def executar(video: Path, pasta: Path) -> None:
                 "ffmpeg", "-y", "-i", str(arquivo.resolve()),
                 "-filter_complex", FILTRO_VERTICAL,
                 "-map", "[v]", "-map", "0:a",
-                "-c:v", "h264_nvenc", "-cq", "23", "-pix_fmt", "yuv420p",
+                *_args_codec(),
                 "-c:a", "copy",
                 str(tmp.resolve()),
             ],

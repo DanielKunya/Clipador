@@ -110,6 +110,22 @@ def test_segmento_que_cruza_a_borda_do_bloco_entra():
     assert times == [(5.0, 15.0), (18.0, 25.0)]
 
 
+def test_evento_que_cruza_a_borda_do_bloco_entra():
+    # Passo 56: eventos (RISADA/GRITO) seguem o mesmo critério dos segmentos —
+    # cruzar a borda do bloco também entra; evento inteiro fora, não.
+    transcricao = {"duracao": 30.0, "segmentos": []}
+    eventos = [
+        {"inicio": 5.0, "fim": 15.0, "tipo": "RISADA"},    # cruza o começo
+        {"inicio": 18.0, "fim": 25.0, "tipo": "GRITO"},    # cruza o fim
+        {"inicio": 0.0, "fim": 10.0, "tipo": "RISADA"},    # termina na borda
+        {"inicio": 20.0, "fim": 30.0, "tipo": "GRITO"},    # começa na borda
+        {"inicio": 50.0, "fim": 55.0, "tipo": "RISADA"},   # inteiro depois
+    ]
+    linhas, times = _linhas_do_bloco(transcricao, eventos, 10.0, 20.0)
+    assert linhas == ["L1 *RISADA*", "L2 *GRITO*"]
+    assert times == [(5.0, 15.0), (18.0, 25.0)]
+
+
 def test_validar_usa_limites_das_linhas_enviadas():
     # Passo 35: as linhas enviadas à IA podem ultrapassar o bloco; a validação
     # usa esses limites, não os do bloco.

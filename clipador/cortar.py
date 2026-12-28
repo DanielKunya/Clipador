@@ -5,17 +5,7 @@ import subprocess
 from pathlib import Path
 
 from clipador.audio import faixas_a_usar
-from clipador.util import cli, duracao, ler_json, salvar_json, tem_nvenc
-
-
-def _args_codec() -> list[str]:
-    """Passo 39: usa `h264_nvenc` quando há GPU NVIDIA com NVENC; sem NVENC,
-    cai para `libx264` (CPU), com qualidade equivalente (crf 23)."""
-    if tem_nvenc():
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "23",
-                "-pix_fmt", "yuv420p"]
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-            "-pix_fmt", "yuv420p"]
+from clipador.util import _args_codec, cli, duracao, ler_json, salvar_json
 
 
 def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
