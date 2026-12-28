@@ -120,6 +120,16 @@ def test_checar_modelo_ausente(monkeypatch):
     assert "ollama pull qwen3:8b" in texto
 
 
+def test_checar_modelo_exige_nome_exato(monkeypatch):
+    # Passo 48: `qwen3:4b` não vale para `qwen3:8b` — só o nome exato conta.
+    monkeypatch.setattr(diagnostico.config, "MODELO_IA", "qwen3:8b")
+    monkeypatch.setattr(
+        diagnostico.urllib.request, "urlopen",
+        lambda *a, **k: _RespostaHTTP({"models": [{"name": "qwen3:4b"}]}))
+    nivel, _ = diagnostico.checar_modelo()
+    assert nivel == diagnostico.FALHA
+
+
 def test_checar_modelo_sem_ollama_e_aviso(monkeypatch):
     def explode(*a, **k):
         raise OSError("conexão recusada")

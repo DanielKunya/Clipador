@@ -28,6 +28,36 @@ CACHES = {
     "eventos": "eventos.json",
 }
 EXTENSOES = {".mp4", ".mkv", ".mov"}
+# Passo 48: etapas que usam a IA (Ollama). Se falta alguma delas, o Ollama é
+# conferido antes de começar — não vale a pena transcrever por muito tempo
+# para só depois descobrir que o Ollama está fechado.
+ETAPAS_IA = ["notas", "reavaliar", "textos"]
+
+
+def _precisa_ollama(pasta: Path, refazer: str | None) -> bool:
+    """Passo 48: True se falta alguma etapa de IA para este vídeo ou se o
+    `--refazer` força refazê-las (refazer uma etapa até `textos` refaz todas as
+    etapas seguintes, incluindo as de IA)."""
+    if refazer is not None and ETAPAS.index(refazer) <= ETAPAS.index("textos"):
+        return True
+    progresso = ler_progresso(pasta)
+    return any(progresso.get(etapa) != "concluido" for etapa in ETAPAS_IA)
+
+
+def _checar_ollama_ou_saia() -> None:
+    """Passo 48: chama `checar_ollama()` e `checar_modelo()`; se algum der
+    FALHA, mostra como corrigir e sai com código 1 sem processar nada."""
+    from diagnostico import FALHA, checar_modelo, checar_ollama
+    nivel, texto = checar_ollama()
+    if nivel == FALHA:
+        print(f"FALHA: {texto}")
+        print("Abra o Ollama e tente de novo.")
+        sys.exit(1)
+    nivel, texto = checar_modelo()
+    if nivel == FALHA:
+        print(f"FALHA: {texto}")
+        print("Rode o `ollama pull` indicado acima e tente de novo.")
+        sys.exit(1)
 
 
 def _herdar_status(pasta: Path) -> None:
@@ -284,6 +314,16 @@ def main() -> None:
                 total += 1
         print(f"Limpeza concluída: {total} item(ns) apagado(s).")
         return
+
+    # Passo 48: confere o Ollama antes da primeira etapa — uma vez só, mesmo em
+    # lote; se der FALHA, sai com código 1 sem processar nada.
+    if alvo.is_dir():
+        pastas = [pasta_do_video(v) for v in sorted(alvo.iterdir())
+                  if v.suffix.lower() in EXTENSOES]
+    else:
+        pastas = [pasta_do_video(alvo)]
+    if any(_precisa_ollama(p, refazer) for p in pastas):
+        _checar_ollama_ou_saia()
 
     if alvo.is_dir():
         videos = sorted(v for v in alvo.iterdir() if v.suffix.lower() in EXTENSOES)

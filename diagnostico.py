@@ -86,8 +86,8 @@ def checar_modelo() -> tuple[str, str]:
     except Exception:
         return AVISO, f"não foi possível verificar o modelo {modelo} (Ollama fora do ar?)"
     nomes = [m.get("name", "") for m in dados.get("models", [])]
-    base = modelo.split(":")[0]
-    if any(n == modelo or n.split(":")[0] == base for n in nomes):
+    # Passo 48: exige o nome exato — `qwen3:4b` não vale para `qwen3:8b`.
+    if any(n == modelo for n in nomes):
         return OK, f"modelo {modelo} instalado no Ollama"
     return FALHA, f"modelo {modelo} não encontrado (rode: ollama pull {modelo})"
 

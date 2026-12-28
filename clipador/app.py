@@ -97,6 +97,10 @@ def _processar(caminho_video: str):
         yield (log + "\nProcessamento concluído com sucesso.",
                _etapa_de(caminho_video))
     else:
+        # Passo 48: o main.py recusa processar com o Ollama fechado ou sem o
+        # modelo — mostra o aviso amarelo com a correção.
+        if "Abra o Ollama" in log:
+            gr.Warning("Abra o Ollama e tente de novo.")
         yield (log + f"\nERRO: main.py terminou com código {codigo}.",
                _etapa_de(caminho_video))
 
