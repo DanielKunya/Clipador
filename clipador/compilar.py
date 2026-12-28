@@ -30,20 +30,23 @@ def executar(video: Path, pasta: Path) -> None:
     pasta_unificados.mkdir(parents=True, exist_ok=True)
 
     # 1. Recodifica todos para o mesmo formato.
+    # Passo 47: as partes viram .mkv com áudio PCM — juntar partes em AAC com
+    # `-c copy` acumula um pequeno atraso a cada corte (medido: 0,08 s em 10
+    # cortes); o áudio é recodificado só na junção final.
     nomes = []
     for corte in aprovados:
         origem = Path(corte["arquivo"])
-        destino = pasta_unificados / f"parte_{corte['id']:03d}.mp4"
-        # Passo 27: renderiza em .tmp.mp4; só troca para o nome final quando o
+        destino = pasta_unificados / f"parte_{corte['id']:03d}.mkv"
+        # Passo 27: renderiza em .tmp.mkv; só troca para o nome final quando o
         # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
-        # Ctrl+C não deixa .mp4 final pela metade.
+        # Ctrl+C não deixa final pela metade.
         tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", str(origem),
                 "-vf", FILTRO_UNICO,
                 "-c:v", "h264_nvenc", "-cq", "23", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-ar", "48000", "-ac", "2",
+                "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
                 str(tmp),
             ],
             check=True,
@@ -54,7 +57,7 @@ def executar(video: Path, pasta: Path) -> None:
         nomes.append(destino.name)
         print(f"Unificado: {destino}")
 
-    # 2. Concatena sem recodificar.
+    # 2. Junção: vídeo sem recodificar; áudio PCM vira AAC uma única vez.
     lista = pasta_unificados / "lista.txt"
     with open(lista, "w", encoding="utf-8") as arq:
         for nome in nomes:
@@ -65,7 +68,7 @@ def executar(video: Path, pasta: Path) -> None:
     tmp = compilado.with_name(compilado.stem + ".tmp" + compilado.suffix)
     subprocess.run(
         ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
-         "-c", "copy", str(tmp)],
+         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(tmp)],
         check=True,
     )
     if tmp.stat().st_size == 0:
