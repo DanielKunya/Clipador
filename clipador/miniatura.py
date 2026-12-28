@@ -46,63 +46,70 @@ def _nitidez(caminho: Path) -> float:
     return float(cv2.Laplacian(cinza, cv2.CV_64F).var())
 
 
+def gerar_uma(video: Path, pasta: Path, corte: dict) -> None:
+    """Passo 44: gera a miniatura de um único corte (usada pelo `executar` e
+    pelo botão "Refazer clipe" da revisão). Não levanta erro por corte: se
+    faltar quadro, apenas avisa."""
+    destino = pasta / "clipes" / f"corte_{corte['id']:03d}.jpg"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+
+    quadros = _extrair_quadros(video, pasta, corte)
+    if not quadros:
+        print(f"AVISO: corte {corte['id']} sem quadros.")
+        return
+
+    brilhantes = [q for q in quadros if _brilho(q) >= BRILHO_MINIMO]
+    if brilhantes:
+        melhor = max(brilhantes, key=_nitidez)
+    else:
+        melhor = quadros[len(quadros) // 2]  # todos escuros: usa o do meio
+
+    # Pillow: redimensiona sem distorcer e escreve o título em até 2 linhas.
+    import cv2
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+    bgr = cv2.imdecode(np.fromfile(melhor, np.uint8), cv2.IMREAD_COLOR)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    img = Image.fromarray(rgb)
+    img = ImageOps.fit(img, (LARGURA, ALTURA), method=Image.LANCZOS)
+
+    titulo = (corte.get("titulo") or "").strip()
+    if titulo:
+        fonte = ImageFont.truetype(FONTE, 64)
+        # Quebra em até 2 linhas na palavra mais próxima do meio.
+        palavras = titulo.split()
+        linhas = [titulo]
+        if len(palavras) > 1:
+            meio = len(titulo) // 2
+            i_melhor = min(range(len(palavras)),
+                           key=lambda i: abs(sum(len(p) + 1 for p in palavras[:i]) - meio))
+            linhas = [" ".join(palavras[:i_melhor + 1]), " ".join(palavras[i_melhor + 1:])]
+
+        desenho = ImageDraw.Draw(img)
+        altura_linha = 76
+        y = ALTURA - altura_linha * len(linhas) - 40
+        for linha in linhas:
+            bbox = desenho.textbbox((0, 0), linha, font=fonte)
+            x = (LARGURA - (bbox[2] - bbox[0])) // 2
+            desenho.text((x, y), linha, font=fonte, fill="white",
+                         stroke_width=6, stroke_fill="black")
+            y += altura_linha
+
+    img.save(destino, "JPEG", quality=92)
+    print(f"Miniatura do corte {corte['id']}: {destino}")
+
+    # Limpa os quadros temporários deste corte.
+    for q in quadros:
+        q.unlink(missing_ok=True)
+
+
 def executar(video: Path, pasta: Path) -> None:
     cortes = ler_json(pasta / "cortes.json")
-    pasta_clipes = pasta / "clipes"
 
     for corte in cortes:
         if corte["status"] == "descartado":
             continue
-        destino = pasta_clipes / f"corte_{corte['id']:03d}.jpg"
-
-        quadros = _extrair_quadros(video, pasta, corte)
-        if not quadros:
-            print(f"AVISO: corte {corte['id']} sem quadros.")
-            continue
-
-        brilhantes = [q for q in quadros if _brilho(q) >= BRILHO_MINIMO]
-        if brilhantes:
-            melhor = max(brilhantes, key=_nitidez)
-        else:
-            melhor = quadros[len(quadros) // 2]  # todos escuros: usa o do meio
-
-        # Pillow: redimensiona sem distorcer e escreve o título em até 2 linhas.
-        import cv2
-        from PIL import Image, ImageDraw, ImageFont, ImageOps
-
-        bgr = cv2.imdecode(np.fromfile(melhor, np.uint8), cv2.IMREAD_COLOR)
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        img = Image.fromarray(rgb)
-        img = ImageOps.fit(img, (LARGURA, ALTURA), method=Image.LANCZOS)
-
-        titulo = (corte.get("titulo") or "").strip()
-        if titulo:
-            fonte = ImageFont.truetype(FONTE, 64)
-            # Quebra em até 2 linhas na palavra mais próxima do meio.
-            palavras = titulo.split()
-            linhas = [titulo]
-            if len(palavras) > 1:
-                meio = len(titulo) // 2
-                i_melhor = min(range(len(palavras)),
-                               key=lambda i: abs(sum(len(p) + 1 for p in palavras[:i]) - meio))
-                linhas = [" ".join(palavras[:i_melhor + 1]), " ".join(palavras[i_melhor + 1:])]
-
-            desenho = ImageDraw.Draw(img)
-            altura_linha = 76
-            y = ALTURA - altura_linha * len(linhas) - 40
-            for linha in linhas:
-                bbox = desenho.textbbox((0, 0), linha, font=fonte)
-                x = (LARGURA - (bbox[2] - bbox[0])) // 2
-                desenho.text((x, y), linha, font=fonte, fill="white",
-                             stroke_width=6, stroke_fill="black")
-                y += altura_linha
-
-        img.save(destino, "JPEG", quality=92)
-        print(f"Miniatura do corte {corte['id']}: {destino}")
-
-        # Limpa os quadros temporários deste corte.
-        for q in quadros:
-            q.unlink(missing_ok=True)
+        gerar_uma(video, pasta, corte)
 
 
 if __name__ == "__main__":

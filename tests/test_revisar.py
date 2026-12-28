@@ -7,6 +7,7 @@ pytest.importorskip("gradio")
 from clipador.revisar import (  # noqa: E402
     _contador,
     _indices_visiveis,
+    _mudou_tempos,
     _parsear_linha,
     _proximo_pendente,
     _redistribuir_palavras,
@@ -117,3 +118,17 @@ def test_proximo_pendente_pula_nao_pendentes():
     cortes[1]["status"] = "aprovado"
     cortes[2]["status"] = "pendente"
     assert _proximo_pendente(cortes, 0, [0, 1, 2]) == 2
+
+
+def test_mudou_tempos_ignora_arredondamento():
+    # Passo 44: mudanças de até 0.05s (arredondamento da tela) não contam.
+    corte = {"inicio": 10.0, "fim": 20.0}
+    assert not _mudou_tempos(corte, 10.0, 20.0)
+    assert not _mudou_tempos(corte, 10.04, 19.97)
+
+
+def test_mudou_tempos_detecta_ajuste_real():
+    # Passo 44: acima da tolerância conta como mudança.
+    corte = {"inicio": 10.0, "fim": 20.0}
+    assert _mudou_tempos(corte, 10.1, 20.0)
+    assert _mudou_tempos(corte, 10.0, 20.3)

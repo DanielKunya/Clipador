@@ -50,6 +50,21 @@ ATALHOS_JS = """
 # Passo 36: linha de fala no formato "[1.5s -> 3.0s] texto".
 LINHA_FALA = re.compile(r"^\[(\d+(?:\.\d+)?)s\s*->\s*(\d+(?:\.\d+)?)s\]\s?(.*)$")
 
+# Passo 44: tolerância na comparação de tempos do "Refazer clipe" — só mudou
+# se `abs(novo - antigo) > 0.05` (o arredondamento da tela não conta ajuste).
+TOLERANCIA_TEMPO = 0.05
+
+# Passo 44: erros que contam como "clipe não gerado" (ffmpeg falhou, não
+# existe, disco cheio etc.).
+_ERROS_CORTE = (TypeError, ValueError, OSError, RuntimeError,
+                subprocess.CalledProcessError)
+
+
+def _mudou_tempos(corte: dict, inicio: float, fim: float) -> bool:
+    """Passo 44: os tempos mudaram de verdade (fora da tolerância)?"""
+    return (abs(inicio - corte["inicio"]) > TOLERANCIA_TEMPO
+            or abs(fim - corte["fim"]) > TOLERANCIA_TEMPO)
+
 
 def _segmentos_do_corte(corte: dict, transcricao: dict) -> list[dict]:
     """Passo 36: segmentos que o trecho cobre, na ordem da transcrição. Usado
@@ -282,24 +297,63 @@ def executar(video: Path, pasta: Path) -> None:
     def refazer(indice, inicio, fim):
         """Passo 20: aplica Início/Fim, refaz o clipe com cortar_um e atualiza a tela.
         Passo 24: trabalha numa cópia (`novo = dict(corte)`); só copia os valores novos
-        para `corte` se `cortar_um` terminar sem erro. Captura também
-        `subprocess.CalledProcessError` (ffmpeg falhou)."""
+        para `corte` se `cortar_um` terminar sem erro. Passo 44: compara os tempos
+        com tolerância de 0.05s — sem mudança real mantém os tempos originais e
+        avisa, mas ainda gera o clipe se o arquivo não existir; na primeira mudança
+        grava `inicio_ia`/`fim_ia` com os valores originais; captura também
+        `OSError`/`RuntimeError`; refaz a miniatura e apaga o vertical velho."""
         indice = int(indice)
         corte = cortes[indice]
-        novo = dict(corte)
         try:
-            novo["inicio"] = float(inicio)
-            novo["fim"] = float(fim)
+            novo_inicio = float(inicio)
+            novo_fim = float(fim)
+        except (TypeError, ValueError):
+            gr.Warning("Informe Início e Fim como números.")
+            return _estados(cortes, indice, transcricao, pasta, _visiveis())
+
+        mudou = _mudou_tempos(corte, novo_inicio, novo_fim)
+        if not mudou:
+            # Passo 44: sem ajuste real só vale a pena refazer se o arquivo
+            # do clipe não existir (baixou o programa no meio do caminho etc.).
+            arquivo = corte.get("arquivo")
+            if arquivo and Path(arquivo).exists():
+                gr.Warning("Os tempos não mudaram. Altere Início ou Fim.")
+                return _estados(cortes, indice, transcricao, pasta, _visiveis())
+
+        if mudou and "inicio_ia" not in corte:
+            # Passo 44: primeira mudança de tempos — guarda os originais da IA.
+            corte["inicio_ia"] = corte["inicio"]
+            corte["fim_ia"] = corte["fim"]
+
+        duracao_antes = corte["fim"] - corte["inicio"]
+        novo = dict(corte)
+        novo["inicio"] = novo_inicio if mudou else corte["inicio"]
+        novo["fim"] = novo_fim if mudou else corte["fim"]
+        try:
             cortar_um(video, pasta, novo)
-        except (TypeError, ValueError, subprocess.CalledProcessError) as erro:
+        except _ERROS_CORTE as erro:
             gr.Warning(f"Clipe não gerado: {erro}")
             return _estados(cortes, indice, transcricao, pasta, _visiveis())
-        if (novo["inicio"] != corte["inicio"] or novo["fim"] != corte["fim"]):
+        if mudou:
             corte["ajustado_manualmente"] = True
         corte.update(novo)
         salvar_json(caminho, cortes)
+
+        # Passo 44: a miniatura e o vertical ficam velhos depois de um refazer.
+        from clipador.miniatura import gerar_uma
+        try:
+            gerar_uma(video, pasta, corte)
+        except _ERROS_CORTE as erro:
+            gr.Warning(f"Miniatura não gerada: {erro}")
+        vertical = pasta / "verticais" / f"corte_{corte['id']:03d}.mp4"
+        if vertical.exists():
+            vertical.unlink(missing_ok=True)
+            gr.Warning("Clique em Gerar legendas para atualizar o vertical.")
+
+        duracao_depois = corte["fim"] - corte["inicio"]
         gr.Info(f"Clipe do corte {corte['id']} gerado: "
-                f"{novo['inicio']:.2f}s até {novo['fim']:.2f}s.")
+                f"{novo['inicio']:.2f}s até {novo['fim']:.2f}s "
+                f"(duração {duracao_antes:.1f}s → {duracao_depois:.1f}s).")
         return _estados(cortes, indice, transcricao, pasta, _visiveis())
 
     def salvar_texto(indice, texto_editado):
