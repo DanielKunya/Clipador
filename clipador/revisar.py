@@ -386,10 +386,10 @@ def executar(video: Path, pasta: Path) -> None:
                 alterados += 1
         if alterados:
             salvar_json(caminho_transcricao, transcricao)
-            gr.Info(f"Texto corrigido em {alterados} segmento(s). "
-                    f"Legendas usam o texto novo.")
+            # Passo 45: mensagem clara de que a correção vale para as legendas.
+            gr.Info("Salvo. Clique em Gerar legendas para aplicar.")
         else:
-            gr.Info("Nenhuma alteração no texto.")
+            gr.Info("Você não alterou o texto.")
         return _estados(cortes, indice, transcricao, pasta, _visiveis())
 
     def assistir(indice):
@@ -466,7 +466,11 @@ def executar(video: Path, pasta: Path) -> None:
             with gr.Column():
                 info = gr.Textbox(value=_info(cortes[0]), label="Nota e motivo")
                 falas = gr.Textbox(value=_falas(cortes[0], transcricao),
-                                   label="Falas do trecho (edite e clique em Salvar texto)",
+                                   # Passo 45: explica que a caixa serve para
+                                   # corrigir palavras antes das legendas.
+                                   label=("Falas: se alguma palavra saiu errada, "
+                                          "corrija aqui. Não mude os tempos entre "
+                                          "colchetes."),
                                    lines=8)
                 with gr.Row():
                     campo_inicio = gr.Number(value=cortes[0]["inicio"], label="Início",
@@ -489,7 +493,8 @@ def executar(video: Path, pasta: Path) -> None:
             botao_descartar = gr.Button("Descartar", elem_id="atalho-descartar")
             botao_refazer = gr.Button("Refazer clipe")
             botao_manual = gr.Button("Adicionar corte manual")
-            botao_salvar_texto = gr.Button("Salvar texto")
+            # Passo 45: nome que explica a função do botão.
+            botao_salvar_texto = gr.Button("Salvar correção da legenda")
             botao_legendas = gr.Button("Gerar legendas")
             botao_compilado = gr.Button("Gerar compilado")
             # Passo 37: assistir o trecho com 10s de contexto antes e depois.
