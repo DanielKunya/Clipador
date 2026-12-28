@@ -44,12 +44,20 @@ def _ms(segundos: float) -> int:
 def _agrupar(palavras: list) -> list[list]:
     """Passo 36: agrupa palavras para a legenda. Novo grupo quando a pausa
     entre uma palavra e a seguinte passa de `config.PAUSA_LEGENDA` segundos ou
-    quando o grupo já juntou `PALAVRAS_POR_LINHA` palavras."""
+    quando o grupo já juntou `PALAVRAS_POR_LINHA` palavras. Passo 46: também
+    abre grupo novo quando a próxima palavra faria a linha passar de
+    `config.LETRAS_POR_LINHA` caracteres."""
     grupos = []
     grupo = []
+
+    def _passa_limite(proxima) -> bool:
+        atual = len(" ".join(p[2] for p in grupo))
+        return atual + 1 + len(proxima[2]) > config.LETRAS_POR_LINHA
+
     for palavra in palavras:
         if grupo and (palavra[0] - grupo[-1][1] > config.PAUSA_LEGENDA
-                      or len(grupo) >= PALAVRAS_POR_LINHA):
+                      or len(grupo) >= PALAVRAS_POR_LINHA
+                      or _passa_limite(palavra)):
             grupos.append(grupo)
             grupo = []
         grupo.append(palavra)
@@ -67,9 +75,11 @@ def _criar_ass(transcricao: dict, corte: dict, pasta: Path) -> Path:
     for seg in transcricao["segmentos"]:
         for p in seg.get("palavras", []):
             if p["inicio"] >= corte["inicio"] and p["fim"] <= corte["fim"] + 0.01:
+                # Passo 46: cada palavra em maiúsculas (nunca o texto com as
+                # tags de cor, que é montado mais abaixo).
                 palavras.append((max(0.0, p["inicio"] - corte["inicio"]),
                                  max(0.0, p["fim"] - corte["inicio"]),
-                                 p["palavra"].strip()))
+                                 p["palavra"].strip().upper()))
     palavras.sort(key=lambda p: p[0])
 
     subs = pysubs2.SSAFile()

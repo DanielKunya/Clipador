@@ -17,6 +17,9 @@ VOCABULARIO = ""
 # Passo 36: pausa entre palavras (em segundos) que começa um novo grupo de
 # legenda; cada grupo também tem no máximo PALAVRAS_POR_LINHA palavras.
 PAUSA_LEGENDA = 0.8
+# Passo 46: legendas em maiúsculas; se a próxima palavra passar desse total de
+# letras na linha, abre um grupo novo.
+LETRAS_POR_LINHA = 22
 # Passo 34: segunda passada nos finalistas (etapa `reavaliar`).
 SEGUNDA_PASSADA = True
 TOP_REAVALIAR = 30          # quantos melhores candidatos reavaliar
