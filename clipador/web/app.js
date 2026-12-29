@@ -30,6 +30,7 @@ const estado = {
   falas: [],              // Passo 72: segmentos da transcrição (falas)
   motivos: [],            // Passo 72: motivos de descarte (vêm do servidor)
   falaSelecionada: null,  // Passo 72: índice da fala clicada na lista
+  processando: false,     // Passo 73: pipeline rodando (poll /processamento)
 };
 
 // Passo 70: cores dos blocos da linha do tempo, iguais às --var do CSS.
@@ -202,6 +203,93 @@ async function selecionarVideo(nome) {
   $("timeline-zoom").classList.remove("novo-clipe");
   $("aviso").textContent = "";
   desenharPrevia();
+  // Passo 73: verifica se o pipeline já roda para este vídeo e liga o poll.
+  atualizarBotaoProcessar();
+  atualizarProcessamento();
+}
+
+/* --- Passo 73: processar -------------------------------------------------- */
+
+// O botão "Processar" só existe com um vídeo selecionado e nada rodando.
+function atualizarBotaoProcessar() {
+  $("btn-processar").disabled = !estado.video || estado.processando;
+}
+
+// Poll de 2 em 2 s enquanto o processamento roda (para quando termina).
+function agendarPollProcessamento() {
+  clearTimeout(agendarPollProcessamento._temporizador);
+  agendarPollProcessamento._temporizador =
+    setTimeout(atualizarProcessamento, 2000);
+}
+
+// Pergunta ao servidor /processamento e atualiza o painel; continua o poll
+// enquanto `processando`. Quando termina com sucesso, recarrega a lista e o
+// vídeo (o pipeline pode ter reescrito cortes.json/transcricao.json).
+async function atualizarProcessamento() {
+  if (!estado.video) {
+    estado.processando = false;
+    $("painel-processamento").hidden = true;
+    $("log-processamento").textContent = "";
+    return;
+  }
+  const nome = estado.video;
+  let dados;
+  try {
+    dados = await api("/api/videos/" + encodeURIComponent(nome) +
+                      "/processamento");
+  } catch (erro) {
+    return; // servidor fora do ar: mantém o último estado do painel
+  }
+  if (estado.video !== nome) return; // o usuário trocou de vídeo
+  const estavaProcessando = estado.processando;
+  estado.processando = dados.processando;
+  $("painel-processamento").hidden = false;
+  let texto;
+  if (dados.processando) {
+    texto = "Processando… etapa: " + dados.etapa;
+  } else if (dados.codigo === 0) {
+    texto = "Processamento concluído.";
+  } else if (dados.aviso) {
+    texto = dados.aviso;
+  } else if (dados.codigo != null) {
+    texto = "Processamento terminou com erro (código " + dados.codigo + ").";
+  } else {
+    texto = "Ainda não processado.";
+  }
+  $("texto-processamento").textContent = texto;
+  $("log-processamento").textContent = (dados.linhas || []).join("\n");
+  atualizarBotaoProcessar();
+  atualizarPaineis();
+  if (dados.processando) {
+    agendarPollProcessamento();
+  } else {
+    clearTimeout(agendarPollProcessamento._temporizador);
+    if (estavaProcessando && dados.codigo === 0) {
+      // Pipeline reescreveu os dados: recarrega tudo deste vídeo.
+      await carregarVideos();
+      await selecionarVideo(nome);
+    }
+  }
+}
+
+// Clique em "Processar": dispara o pipeline em segundo plano e liga o poll.
+async function processarVideo() {
+  if (!estado.video || estado.processando) return;
+  $("btn-processar").disabled = true;
+  try {
+    await apiEnvio("/api/videos/" + encodeURIComponent(estado.video) +
+                   "/processar", "POST", {});
+  } catch (erro) {
+    avisar("Erro: " + erro.message);
+    atualizarBotaoProcessar();
+    return;
+  }
+  estado.processando = true;
+  $("painel-processamento").hidden = false;
+  $("texto-processamento").textContent = "Processando…";
+  $("log-processamento").textContent = "";
+  atualizarPaineis();
+  agendarPollProcessamento();
 }
 
 /* --- coluna de cortes -------------------------------------------------- */
@@ -1012,12 +1100,16 @@ async function marcarBordaDaFala(borda, usarFala) {
 function atualizarPaineis() {
   const corte = estado.corteSelecionado;
   const sem = !corte;
+  // Passo 73: enquanto o pipeline roda, nada escreve (o servidor devolve
+  // 409; desabilitar aqui só evita o pedido inútil).
   for (const id of ["btn-aprovar", "btn-descartar", "sel-motivo", "sel-tipo",
                     "campo-titulo", "campo-descricao", "campo-tags",
                     "btn-copiar", "btn-gerar-textos",
                     "btn-comecar-aqui", "btn-terminar-aqui"]) {
-    $(id).disabled = sem;
+    $(id).disabled = sem || estado.processando;
   }
+  // "Novo clipe" existe mesmo sem corte selecionado; só trava processando.
+  $("btn-novo-clipe").disabled = estado.processando;
   $("motivo-outro").hidden = true;
   if (sem) {
     $("campo-titulo").value = "";
@@ -1036,8 +1128,8 @@ function atualizarPaineis() {
     $("motivo-outro").hidden = false;
     $("motivo-outro").value = corte.motivo_texto || "";
   }
-  $("btn-aprovar").disabled = status === "aprovado";
-  $("btn-descartar").disabled = status === "descartado";
+  $("btn-aprovar").disabled = status === "aprovado" || estado.processando;
+  $("btn-descartar").disabled = status === "descartado" || estado.processando;
 }
 
 // Envia um PATCH de decisão/tipo e mantém o objeto local em dia.
@@ -1196,6 +1288,8 @@ function configurarPaineis() {
     () => marcarBordaDaFala("inicio", true));
   $("btn-terminar-aqui").addEventListener("click",
     () => marcarBordaDaFala("fim", true));
+  // Passo 73: botão "Processar" da coluna de vídeos.
+  $("btn-processar").addEventListener("click", processarVideo);
 }
 
 // Passo 72 item 5: atalhos globais — Espaço toca, A aprova, D descarta,
@@ -1279,3 +1373,5 @@ configurarAtalhos();
 iniciarPrevia();
 carregarMotivos();
 carregarVideos();
+// Passo 73: sem vídeo selecionado, esconde o painel e desliga o botão.
+atualizarProcessamento();

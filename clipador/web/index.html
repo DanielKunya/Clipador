@@ -15,6 +15,16 @@
 <main id="colunas">
   <aside id="coluna-videos">
     <h2>Vídeos</h2>
+    <!-- Passo 73: roda o pipeline do vídeo selecionado em segundo plano;
+         o painel mostra a etapa atual e, em "Avançado", o log completo. -->
+    <button id="btn-processar" type="button" disabled>Processar</button>
+    <div id="painel-processamento" hidden>
+      <span id="texto-processamento"></span>
+      <details id="detalhes-processamento">
+        <summary>Avançado</summary>
+        <pre id="log-processamento"></pre>
+      </details>
+    </div>
     <ul id="lista-videos"></ul>
   </aside>
 

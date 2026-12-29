@@ -588,3 +588,137 @@ def test_pagina_tem_paineis_de_decisao_textos_e_falas(cliente):
                  "configurarPaineis", "configurarAtalhos", "proximoPendente"]:
         assert nome in js
     assert "innerHTML" not in js
+
+
+# ---------------------------------------------------------------- Passo 73
+
+
+class PopenFalso:
+    """Substitui subprocess.Popen sem executar nada: `codigo` é o que `poll()`
+    devolve (None = ainda rodando; inteiro = já terminou com esse código)."""
+
+    ultima = None  # instância mais recente (para inspecionar args/env)
+
+    def __init__(self, args, stdout=None, stderr=None, env=None):
+        self.args = args
+        self.env = env
+        self.codigo = None
+        PopenFalso.ultima = self
+
+    def poll(self):
+        return self.codigo
+
+    def wait(self):
+        return self.codigo
+
+
+@pytest.fixture
+def processos(monkeypatch):
+    """Dicionário limpo de subprocessos + Popen falso (sem processo real)."""
+    monkeypatch.setattr(servidor, "_PROCESSOS", {})
+    monkeypatch.setattr(servidor.subprocess, "Popen", PopenFalso)
+    PopenFalso.ultima = None
+    return servidor._PROCESSOS
+
+
+def test_processar_inicia_pipeline_em_segundo_plano(cliente, processos,
+                                                    tmp_path, monkeypatch):
+    # O subprocesso sai com `python main.py <video>` e a saída vai para o log.
+    monkeypatch.setattr(PopenFalso, "wait", lambda self: None)
+    resposta = cliente.post("/api/videos/teste.mp4/processar")
+    assert resposta.status_code == 202
+    corpo = resposta.json()
+    assert corpo["processando"] is True
+    assert corpo["etapa"] == main.ETAPAS[0]
+    proc = PopenFalso.ultima
+    assert proc.args[0] == sys.executable
+    assert proc.args[1] == main.__file__
+    assert proc.args[2].endswith("teste.mp4")
+    # Ambiente com UTF-8 sem buffer (o log precisa aparecer em tempo real).
+    assert proc.env["PYTHONIOENCODING"] == "utf-8"
+    assert proc.env["PYTHONUNBUFFERED"] == "1"
+    assert "teste.mp4" in processos
+
+
+def test_processar_duplicado_devolve_409(cliente, processos):
+    # Com poll() == None o processo conta como "rodando": segunda chamada
+    # do mesmo vídeo devolve 409.
+    resposta = cliente.post("/api/videos/teste.mp4/processar")
+    assert resposta.status_code == 202
+    segunda = cliente.post("/api/videos/teste.mp4/processar")
+    assert segunda.status_code == 409
+    assert "processado" in segunda.json()["detail"]
+
+
+def test_processar_video_inexistente_devolve_404(cliente, processos):
+    assert cliente.post("/api/videos/nao_existe.mp4/processar").status_code == 404
+
+
+def test_escritas_devolvem_409_enquanto_processa(cliente, processos):
+    # Enquanto o pipeline roda, a página só lê: qualquer escrita devolve 409
+    # (o processo pode reescrever os mesmos arquivos).
+    cliente.post("/api/videos/teste.mp4/processar")
+    assert PopenFalso.ultima.poll() is None  # confirma: rodando
+    assert cliente.patch("/api/videos/teste.mp4/cortes/1",
+                         json={"nota": 9}).status_code == 409
+    assert cliente.post("/api/videos/teste.mp4/cortes",
+                        json={"inicio": 5.0, "fim": 15.0}).status_code == 409
+    assert cliente.delete("/api/videos/teste.mp4/cortes/2").status_code == 409
+    assert cliente.patch("/api/videos/teste.mp4/falas/0",
+                         json={"texto": "oi"}).status_code == 409
+    assert cliente.post("/api/videos/teste.mp4/gerar-textos?corte_id=1",
+                        json={}).status_code == 409
+    # Leituras continuam normais.
+    assert cliente.get("/api/videos/teste.mp4/cortes").status_code == 200
+    assert cliente.get("/api/videos/teste.mp4/processamento").status_code == 200
+
+
+def test_processamento_reporta_estado_e_log(cliente, processos, tmp_path):
+    # Processo já terminou com erro: código 1 e aviso com a linha FALHA.
+    log = tmp_path / "saida" / "teste" / "processamento.log"
+    log.write_text("linha normal\nFALHA: Ollama não respondeu em http://x\n",
+                   encoding="utf-8")
+    proc = PopenFalso(args=[], stdout=None, stderr=None, env=None)
+    proc.codigo = 1
+    processos["teste.mp4"] = proc
+    corpo = cliente.get("/api/videos/teste.mp4/processamento").json()
+    assert corpo["processando"] is False
+    assert corpo["codigo"] == 1
+    assert "FALHA: Ollama não respondeu" in corpo["aviso"]
+    assert corpo["linhas"] == ["linha normal",
+                               "FALHA: Ollama não respondeu em http://x"]
+
+
+def test_processamento_sem_historico(cliente, processos):
+    # Nunca rodou: nada rodando, sem código, sem aviso e sem linhas de log.
+    corpo = cliente.get("/api/videos/teste.mp4/processamento").json()
+    assert corpo == {"processando": False, "etapa": main.ETAPAS[0],
+                     "codigo": None, "aviso": None, "linhas": []}
+
+
+def test_processamento_sucesso_nao_tem_aviso(cliente, processos, tmp_path):
+    # Terminou com código 0 mesmo com texto no log: nenhum aviso.
+    (tmp_path / "saida" / "teste" / "processamento.log").write_text(
+        "tudo certo\n", encoding="utf-8")
+    proc = PopenFalso(args=[], stdout=None, stderr=None, env=None)
+    proc.codigo = 0
+    processos["teste.mp4"] = proc
+    corpo = cliente.get("/api/videos/teste.mp4/processamento").json()
+    assert corpo["codigo"] == 0
+    assert corpo["aviso"] is None
+    assert corpo["linhas"] == ["tudo certo"]
+
+
+def test_pagina_tem_botao_e_painel_de_processamento(cliente):
+    # Passo 73 é maior parte cliente: botão, painel, "Avançado" com <pre> e
+    # as rotinas no app.js (só textContent, regra do projeto).
+    pagina = cliente.get("/").text
+    for id_ in ["btn-processar", "painel-processamento",
+                "texto-processamento", "detalhes-processamento",
+                "log-processamento"]:
+        assert f'id="{id_}"' in pagina
+    js = cliente.get("/web/app.js").text
+    for nome in ["processarVideo", "atualizarProcessamento",
+                 "atualizarBotaoProcessar", "agendarPollProcessamento"]:
+        assert nome in js
+    assert "innerHTML" not in js

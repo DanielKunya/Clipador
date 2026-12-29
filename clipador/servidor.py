@@ -8,7 +8,9 @@ origem "manual", nota 10 e status "aprovado"; DELETE só apaga corte manual.
 Não muda a lógica do pipeline — só lê e grava os mesmos JSON."""
 
 import json
+import os
 import subprocess
+import sys
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +28,11 @@ from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salv
 _TRAVA = threading.Lock()
 # Passo 67: gerar o proxy uma única vez mesmo com pedidos concorrentes.
 _TRAVA_PROXY = threading.Lock()
+# Passo 73: subprocesso do pipeline por vídeo ("Processar") — no máximo um
+# rodando por vídeo; o dicionário guarda o último Popen (código de saída
+# depois de terminar) para a rota /processamento responder.
+_PROCESSOS: dict[str, subprocess.Popen] = {}
+_TRAVA_PROCESSOS = threading.Lock()
 
 # Passo 44 (mesma tolerância de `revisar.py`): só mudou de verdade se a
 # diferença passar disso. Os tempos da tela vêm arredondados.
@@ -115,6 +122,53 @@ def _etapa_atual(pasta: Path) -> str:
         if progresso.get(etapa) != "concluido":
             return etapa
     return "concluido"
+
+
+def _processo_ativo(nome: str) -> subprocess.Popen | None:
+    """Passo 73: o subprocesso ainda em execução deste vídeo (ou None)."""
+    proc = _PROCESSOS.get(nome)
+    if proc is not None and proc.poll() is None:
+        return proc
+    return None
+
+
+def _garantir_leitura(nome: str) -> None:
+    """Passo 73: enquanto o pipeline roda, a página só lê — qualquer escrita
+    em cortes.json/transcricao.json devolve 409 (o processo pode reescrever
+    os mesmos arquivos e perder a edição feita na tela)."""
+    if _processo_ativo(nome) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Este vídeo está sendo processado. "
+                   "Espere terminar para editar.")
+
+
+def _linhas_do_log(pasta: Path, limite: int = 300) -> list[str]:
+    """Passo 73: as últimas linhas não vazias de `processamento.log`
+    (lista vazia quando ainda não existe)."""
+    caminho = pasta / "processamento.log"
+    if not caminho.is_file():
+        return []
+    try:
+        texto = caminho.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    linhas = [linha for linha in texto.splitlines() if linha.strip()]
+    return linhas[-limite:]
+
+
+def _aviso_do_log(pasta: Path, codigo: int | None) -> str | None:
+    """Passo 73: quando o processamento falhou, um aviso legível — `main.py`
+    escreve "FALHA: ..." no log quando algo quebra (Ollama fechado, modelo
+    faltando etc.)."""
+    if codigo is None or codigo == 0:
+        return None
+    falhas = [linha for linha in _linhas_do_log(pasta, limite=10 ** 6)
+              if "FALHA" in linha]
+    if falhas:
+        return " | ".join(falhas[-3:])
+    return (f"O processamento terminou com erro (código {codigo}). "
+            "Abra Avançado para ver o log.")
 
 
 def _validar_tempos(inicio: float, fim: float, duracao_total: float | None) -> str | None:
@@ -385,6 +439,51 @@ def criar_app() -> FastAPI:
         salvar_json(caminho, picos)
         return picos
 
+    @app.post("/api/videos/{nome}/processar", status_code=202)
+    def processar(nome: str):
+        """Passo 73: roda o pipeline inteiro (`python main.py <video>`) em
+        segundo plano; a saída (stdout e stderr) vai para
+        `saida/<nome>/processamento.log`. Um vídeo por vez; enquanto roda,
+        a página fica só de leitura (as escritas devolvem 409)."""
+        video, pasta = _video_ou_404(nome)
+        with _TRAVA_PROCESSOS:
+            if _processo_ativo(nome) is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Este vídeo já está sendo processado.")
+            log = open(pasta / "processamento.log", "w", encoding="utf-8")
+            ambiente = dict(os.environ)
+            ambiente["PYTHONIOENCODING"] = "utf-8"
+            ambiente["PYTHONUNBUFFERED"] = "1"
+            proc = subprocess.Popen(
+                [sys.executable, main.__file__, str(video)],
+                stdout=log, stderr=subprocess.STDOUT, env=ambiente)
+            _PROCESSOS[nome] = proc
+
+            def _esperar() -> None:
+                # Thread daemon só para reapar o processo e fechar o log.
+                proc.wait()
+                log.close()
+
+            threading.Thread(target=_esperar, daemon=True).start()
+        return {"processando": True, "etapa": _etapa_atual(pasta)}
+
+    @app.get("/api/videos/{nome}/processamento")
+    def processamento(nome: str):
+        """Passo 73: estado do processamento — se está rodando, etapa atual,
+        código de saída (None enquanto roda ou nunca rodou), aviso legível
+        quando falhou e as últimas 300 linhas do log."""
+        _video, pasta = _video_ou_404(nome)
+        proc = _PROCESSOS.get(nome)
+        codigo = proc.poll() if proc is not None else None
+        return {
+            "processando": _processo_ativo(nome) is not None,
+            "etapa": _etapa_atual(pasta),
+            "codigo": codigo,
+            "aviso": _aviso_do_log(pasta, codigo),
+            "linhas": _linhas_do_log(pasta),
+        }
+
     @app.patch("/api/videos/{nome}/cortes/{corte_id}")
     def atualizar_corte(nome: str, corte_id: int, corpo: CorpoPatch):
         """Passo 66: muda os campos enviados do corte. Tempos seguem a regra
@@ -392,6 +491,7 @@ def criar_app() -> FastAPI:
         `ajustado_manualmente`); status valida/categoria e motivos; textos
         marcam `textos_editados` e gravam o `corte_XXX.txt`."""
         video, pasta = _video_ou_404(nome)
+        _garantir_leitura(nome)  # Passo 73: só de leitura enquanto processa.
         with _TRAVA:
             cortes, caminho = _cortes_ou_404(pasta)
             corte = next((c for c in cortes if c.get("id") == corte_id), None)
@@ -482,6 +582,7 @@ def criar_app() -> FastAPI:
         aprovado (mesma forma do corte manual da revisão). Nada é renderizado
         aqui: a prévia toca o VOD original e só o Exportar gera arquivos."""
         video, pasta = _video_ou_404(nome)
+        _garantir_leitura(nome)  # Passo 73: só de leitura enquanto processa.
         with _TRAVA:
             caminho = pasta / "cortes.json"
             cortes = ler_json(caminho) if caminho.exists() else []
@@ -513,6 +614,7 @@ def criar_app() -> FastAPI:
         """Passo 66: apaga o corte — só quando `origem` é "manual" (cortes da
         IA ficam no histórico mesmo quando descartados)."""
         _video, pasta = _video_ou_404(nome)
+        _garantir_leitura(nome)  # Passo 73: só de leitura enquanto processa.
         with _TRAVA:
             cortes, caminho = _cortes_ou_404(pasta)
             corte = next((c for c in cortes if c.get("id") == corte_id), None)
@@ -540,6 +642,7 @@ def criar_app() -> FastAPI:
         segmento são recriadas com o tempo distribuído proporcionalmente e
         `transcricao.json` é gravado."""
         video, pasta = _video_ou_404(nome)
+        _garantir_leitura(nome)  # Passo 73: só de leitura enquanto processa.
         caminho = pasta / "transcricao.json"
         if not caminho.exists():
             raise HTTPException(status_code=404,
@@ -566,6 +669,7 @@ def criar_app() -> FastAPI:
         `clipes/corte_XXX.txt` (mesma regra de `gerar_textos` de
         `revisar.py`). Cortes manuais não têm texto gerado."""
         video, pasta = _video_ou_404(nome)
+        _garantir_leitura(nome)  # Passo 73: só de leitura enquanto processa.
         cortes, caminho = _cortes_ou_404(pasta)
         corte = next((c for c in cortes if c.get("id") == corte_id), None)
         if corte is None:
