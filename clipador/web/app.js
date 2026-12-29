@@ -18,6 +18,7 @@ const estado = {
   filtroStatus: "todos",  // todos | pendente | aprovado | descartado
   filtroTipo: "todos",    // todos | engracado | interessante
   ordem: "horario",       // horario | nota
+  gruposLegendas: [],     // Passo 69: grupos prontos vindos do servidor
 };
 
 const ROTULOS_STATUS = {
@@ -98,6 +99,14 @@ async function selecionarVideo(nome) {
     estado.cortes = [];
   }
   renderizarCortes();
+  // Passo 69: grupos de legenda prontos (o servidor reaproveita _agrupar).
+  try {
+    estado.gruposLegendas = await api(
+      "/api/videos/" + encodeURIComponent(nome) + "/legendas");
+  } catch (erro) {
+    estado.gruposLegendas = [];
+  }
+  desenharPrevia();
 }
 
 /* --- coluna de cortes -------------------------------------------------- */
@@ -170,6 +179,124 @@ function configurarPlayer() {
   });
 }
 
+/* --- Passo 69: prévia vertical no canvas ------------------------------ */
+/* Desenha do MESMO <video> do player (nunca um segundo vídeo, para não ter
+ * atraso entre os dois). Fundo: quadro ampliado e desfocado; frente: quadro
+ * inteiro centralizado — as duas camadas do FILTRO_VERTICAL de legendas.py.
+ * Legendas: mesmos grupos do servidor, maiúsculas, palavra atual em amarelo. */
+
+let _previaDesenhando = false;
+
+function iniciarPrevia() {
+  const player = $("player");
+  const laco = () => {
+    desenharPrevia();
+    if (!player.paused && !player.ended) {
+      requestAnimationFrame(laco);
+    } else {
+      _previaDesenhando = false;
+    }
+  };
+  player.addEventListener("play", () => {
+    if (_previaDesenhando) return;
+    _previaDesenhando = true;
+    requestAnimationFrame(laco);
+  });
+  // Pular (Range) e carregar também precisam redesenhar um quadro.
+  player.addEventListener("seeked", desenharPrevia);
+  player.addEventListener("loadedmetadata", desenharPrevia);
+  player.addEventListener("pause", desenharPrevia);
+}
+
+function desenharPrevia() {
+  const canvas = $("previa");
+  const ctx = canvas.getContext("2d");
+  const player = $("player");
+  const L = canvas.width;
+  const A = canvas.height;
+  ctx.filter = "none";
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, L, A);
+  if (!player.videoWidth) return;
+
+  // Fundo: cobre o canvas inteiro (amplia e recorta o excedente), desfocado.
+  // Um pouco maior que o canvas para o desfoque não vazar nas bordas.
+  const escalaFundo = 1.08 * Math.max(L / player.videoWidth,
+                                      A / player.videoHeight);
+  const wFundo = player.videoWidth * escalaFundo;
+  const hFundo = player.videoHeight * escalaFundo;
+  ctx.save();
+  ctx.filter = "blur(18px)";
+  ctx.drawImage(player, (L - wFundo) / 2, (A - hFundo) / 2, wFundo, hFundo);
+  ctx.restore();
+
+  // Frente: o quadro inteiro encaixado e centralizado (contain).
+  const escalaFrente = Math.min(L / player.videoWidth, A / player.videoHeight);
+  const wFrente = player.videoWidth * escalaFrente;
+  const hFrente = player.videoHeight * escalaFrente;
+  ctx.drawImage(player, (L - wFrente) / 2, (A - hFrente) / 2, wFrente, hFrente);
+
+  desenharLegendas(ctx, L, A, player.currentTime);
+}
+
+function desenharLegendas(ctx, L, A, t) {
+  // Grupo ativo: o tempo está entre a primeira e a última palavra do grupo
+  // (entre grupos há pausa — fica sem legenda, como no ASS).
+  let grupo = null;
+  for (const g of estado.gruposLegendas) {
+    if (t >= g[0].inicio - 0.05 && t <= g[g.length - 1].fim + 0.05) {
+      grupo = g;
+      break;
+    }
+  }
+  if (!grupo) return;
+  // Palavra atual: a última cujo início já passou (regra do destaque do ASS).
+  let atual = 0;
+  for (let k = 0; k < grupo.length; k++) {
+    if (t >= grupo[k].inicio - 0.05) atual = k;
+  }
+  // Proporções do estilo "Padrao" do legendas.py: Arial 80 em 1080 de
+  // largura, contorno 4, MarginV 350 a partir de baixo.
+  const escala = L / 1080;
+  ctx.font = Math.round(80 * escala) + "px Arial";
+  ctx.textBaseline = "alphabetic";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 4 * escala;
+  ctx.strokeStyle = "#000000";
+  const margem = 60 * escala;
+  const espaco = ctx.measureText(" ").width;
+  // Quebra em linhas pela largura do canvas (os grupos já são curtos).
+  const linhas = [];
+  let linha = [];
+  let largura = 0;
+  for (let k = 0; k < grupo.length; k++) {
+    const larg = ctx.measureText(grupo[k].palavra).width;
+    if (linha.length && largura + espaco + larg > L - 2 * margem) {
+      linhas.push(linha);
+      linha = [];
+      largura = 0;
+    }
+    linha.push({ indice: k, palavra: grupo[k].palavra, largura: larg });
+    largura += (linha.length > 1 ? espaco : 0) + larg;
+  }
+  linhas.push(linha);
+  const alturaLinha = Math.round(96 * escala);
+  let y = A - 350 * escala - (linhas.length - 1) * alturaLinha;
+  for (const ln of linhas) {
+    const total = ln.reduce((s, p) => s + p.largura, 0)
+      + espaco * (ln.length - 1);
+    let x = (L - total) / 2;
+    for (const p of ln) {
+      ctx.strokeText(p.palavra, x, y);
+      // Amarelo do COR_AMARELO do legendas.py (&H00FFFF& = RGB 255,255,0).
+      ctx.fillStyle = p.indice === atual ? "#ffff00" : "#ffffff";
+      ctx.fillText(p.palavra, x, y);
+      x += p.largura + espaco;
+    }
+    y += alturaLinha;
+  }
+}
+
 /* --- filtros ----------------------------------------------------------- */
 
 function configurarFiltros() {
@@ -191,4 +318,5 @@ function configurarFiltros() {
 
 configurarPlayer();
 configurarFiltros();
+iniciarPrevia();
 carregarVideos();

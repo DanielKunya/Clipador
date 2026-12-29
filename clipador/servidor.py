@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from clipador import audio
+from clipador import audio, legendas
 from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salvar_json
 
 # Passo 66: um pedido por vez (escrita em cortes.json nunca concorre).
@@ -237,6 +237,23 @@ def _picos_de_wav(caminho: Path) -> list[float]:
     return [round(float(p), 3) for p in picos]
 
 
+def _grupos_de_legendas(pasta: Path) -> list:
+    """Passo 69: grupos de legenda prontos para a prévia vertical — mesmas
+    regras de `legendas.py` (`_agrupar`), com as palavras em maiúsculas e os
+    tempos absolutos do vídeo (a prévia toca o VOD inteiro)."""
+    caminho = pasta / "transcricao.json"
+    if not caminho.exists():
+        return []
+    transcricao = ler_json(caminho)
+    palavras = []
+    for seg in transcricao.get("segmentos", []):
+        for p in seg.get("palavras", []):
+            palavras.append((p["inicio"], p["fim"], p["palavra"].strip().upper()))
+    palavras.sort(key=lambda p: p[0])
+    return [[{"inicio": w[0], "fim": w[1], "palavra": w[2]} for w in grupo]
+            for grupo in legendas._agrupar(palavras)]
+
+
 def criar_app() -> FastAPI:
     """Passo 66: monta o app FastAPI com as rotas da API."""
     app = FastAPI(title="Clipador")
@@ -293,6 +310,13 @@ def criar_app() -> FastAPI:
         if not caminho.exists():
             return {"duracao": None, "segmentos": []}
         return ler_json(caminho)
+
+    @app.get("/api/videos/{nome}/legendas")
+    def legendas(nome: str):
+        """Passo 69: grupos de legenda prontos para o canvas vertical
+        (reaproveita `_agrupar` de `legendas.py`; vazio sem transcrição)."""
+        _video, pasta = _video_ou_404(nome)
+        return _grupos_de_legendas(pasta)
 
     @app.get("/api/videos/{nome}/midia")
     def midia(nome: str):

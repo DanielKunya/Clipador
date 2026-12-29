@@ -373,3 +373,32 @@ def test_pagina_e_assets_web_sao_servidos(cliente):
     assert js.status_code == 200
     # innerHTML nunca é usado (regra do projeto).
     assert "innerHTML" not in js.text
+
+
+# ---------------------------------------------------------------- Passo 69
+
+
+def test_legendas_devolve_grupos_prontos(cliente, tmp_path):
+    salvar_json(tmp_path / "saida" / "teste" / "transcricao.json",
+                {"duracao": DURACAO_FAKE,
+                 "segmentos": [
+                     {"inicio": 0.0, "fim": 6.0, "texto": "ola mundo tudo bem",
+                      "palavras": [
+                          {"inicio": 1.0, "fim": 1.3, "palavra": "ola"},
+                          {"inicio": 1.5, "fim": 1.9, "palavra": "mundo"},
+                          {"inicio": 5.0, "fim": 5.4, "palavra": "tudo"},
+                          {"inicio": 5.6, "fim": 5.9, "palavra": "bem"}]}]})
+    grupos = cliente.get("/api/videos/teste.mp4/legendas").json()
+    # PAUSA_LEGENDA = 0,8 s: a pausa de 3,1 s entre "mundo" e "tudo" abre
+    # grupo novo; as pausas de 0,2 s dentro de cada grupo não abrem.
+    assert len(grupos) == 2
+    # Passo 46: todas as palavras em maiúsculas.
+    assert grupos[0] == [{"inicio": 1.0, "fim": 1.3, "palavra": "OLA"},
+                         {"inicio": 1.5, "fim": 1.9, "palavra": "MUNDO"}]
+    assert grupos[1] == [{"inicio": 5.0, "fim": 5.4, "palavra": "TUDO"},
+                         {"inicio": 5.6, "fim": 5.9, "palavra": "BEM"}]
+
+
+def test_legendas_sem_transcricao_devolve_lista_vazia(cliente, tmp_path):
+    (tmp_path / "saida" / "teste" / "transcricao.json").unlink()
+    assert cliente.get("/api/videos/teste.mp4/legendas").json() == []

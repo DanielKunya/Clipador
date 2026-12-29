@@ -19,7 +19,11 @@
   </aside>
 
   <section id="coluna-player">
-    <video id="player" controls preload="metadata"></video>
+    <div id="area-player">
+      <video id="player" controls preload="metadata"></video>
+      <!-- Passo 69: prévia vertical 9:16 desenhada do MESMO <video>. -->
+      <canvas id="previa" width="540" height="960"></canvas>
+    </div>
     <div id="info-video"></div>
   </section>
 

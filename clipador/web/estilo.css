@@ -62,16 +62,31 @@ body {
   letter-spacing: 0.06em;
 }
 
+/* --- player e prévia vertical --- */
 #coluna-player {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
-#player {
-  width: 100%;
+#area-player {
+  display: flex;
+  gap: 8px;
   flex: 1;
   min-height: 0;
+}
+#player {
+  flex: 1;
+  min-width: 0;
+  background: #000;
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+}
+/* Passo 69: canvas 9:16 ao lado do player, na altura disponível. */
+#previa {
+  aspect-ratio: 9 / 16;
+  height: 100%;
+  width: auto;
   background: #000;
   border: 1px solid var(--borda);
   border-radius: 8px;
