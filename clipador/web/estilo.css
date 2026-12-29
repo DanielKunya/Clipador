@@ -173,5 +173,12 @@ body {
   height: 120px;
   border-top: 1px solid var(--borda);
   background: var(--fundo-2);
+  display: flex;
   /* Passo 70: canvas do VOD inteiro; Passo 71: linha ampliada. */
+}
+#timeline-vod {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
 }

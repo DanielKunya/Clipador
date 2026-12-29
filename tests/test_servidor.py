@@ -402,3 +402,17 @@ def test_legendas_devolve_grupos_prontos(cliente, tmp_path):
 def test_legendas_sem_transcricao_devolve_lista_vazia(cliente, tmp_path):
     (tmp_path / "saida" / "teste" / "transcricao.json").unlink()
     assert cliente.get("/api/videos/teste.mp4/legendas").json() == []
+
+
+# ---------------------------------------------------------------- Passo 70
+
+
+def test_linha_do_tempo_do_vod_esta_na_pagina(cliente):
+    # Passo 70 é só cliente: o canvas do VOD inteiro precisa estar no HTML e
+    # o app.js precisa ter a rotina de desenho (sem innerHTML, regra do projeto).
+    pagina = cliente.get("/").text
+    assert 'id="timeline-vod"' in pagina
+    js = cliente.get("/web/app.js").text
+    assert "desenharLinhaDoTempo" in js
+    assert "CORES_BLOCO" in js
+    assert "innerHTML" not in js

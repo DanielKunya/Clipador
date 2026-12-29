@@ -19,7 +19,16 @@ const estado = {
   filtroTipo: "todos",    // todos | engracado | interessante
   ordem: "horario",       // horario | nota
   gruposLegendas: [],     // Passo 69: grupos prontos vindos do servidor
+  janelaAmpliada: null,   // Passo 70/71: trecho que a linha ampliada mostra
 };
+
+// Passo 70: cores dos blocos da linha do tempo, iguais às --var do CSS.
+const CORES_BLOCO = {
+  pendente: "#9aa0a6",
+  aprovado: "#4caf50",
+  descartado: "#e53935",
+};
+const FOLGA_LINHA = 5; // segundos de folga de cada lado da linha ampliada.
 
 const ROTULOS_STATUS = {
   pendente: "pendente",
@@ -155,6 +164,9 @@ function renderizarCortes() {
     item.addEventListener("click", () => selecionarCorte(corte));
     lista.append(item);
   }
+  // Passo 70: a linha do tempo acompanha a lista (seleção e filtros).
+  atualizarJanelaAmpliada();
+  desenharLinhaDoTempo();
 }
 
 // Passo 68: clicar num item leva o player ao início do clipe; a reprodução
@@ -297,6 +309,110 @@ function desenharLegendas(ctx, L, A, t) {
   }
 }
 
+/* --- Passo 70: linha do tempo do VOD inteiro --------------------------- */
+/* Canvas com todos os clipes como blocos coloridos pelo estado. Clicar num
+ * bloco seleciona o clipe; clicar fora move o player. O retângulo claro marca
+ * o trecho que a linha ampliada (Passo 71) está vendo. */
+
+// Duração total do vídeo em exibição (player, lista de vídeos ou cortes).
+function duracaoTotal() {
+  const player = $("player");
+  if (isFinite(player.duration) && player.duration > 0) return player.duration;
+  const video = estado.videos.find((v) => v.nome === estado.video);
+  if (video && video.duracao) return video.duracao;
+  return estado.cortes.reduce((m, c) => Math.max(m, c.fim), 0);
+}
+
+// A janela ampliada acompanha o clipe selecionado, com FOLGA_LINHA de cada
+// lado (no Passo 71 o zoom e o arrasto passam a mexer aqui também).
+function atualizarJanelaAmpliada() {
+  const corte = estado.corteSelecionado;
+  const dur = duracaoTotal();
+  if (!corte || !dur) {
+    estado.janelaAmpliada = null;
+    return;
+  }
+  estado.janelaAmpliada = {
+    inicio: Math.max(0, corte.inicio - FOLGA_LINHA),
+    fim: Math.min(dur, corte.fim + FOLGA_LINHA),
+  };
+}
+
+function desenharLinhaDoTempo() {
+  const canvas = $("timeline-vod");
+  // O canvas segue o tamanho real do rodapé (cliques ficam em 1:1).
+  const L = canvas.clientWidth;
+  const A = canvas.clientHeight;
+  if (!L || !A) return;
+  if (canvas.width !== L || canvas.height !== A) {
+    canvas.width = L;
+    canvas.height = A;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#1e2126";
+  ctx.fillRect(0, 0, L, A);
+  const dur = duracaoTotal();
+  if (!dur) return;
+  const xDe = (t) => (t / dur) * L;
+
+  // Um bloco por corte, colorido pelo estado; o selecionado ganha contorno.
+  for (const corte of estado.cortes) {
+    const status = corte.status || "pendente";
+    const x = xDe(corte.inicio);
+    const larg = Math.max(2, xDe(corte.fim) - x);
+    ctx.fillStyle = CORES_BLOCO[status] || CORES_BLOCO.pendente;
+    ctx.fillRect(x, 10, larg, A - 30);
+    if (estado.corteSelecionado && estado.corteSelecionado.id === corte.id) {
+      ctx.strokeStyle = "#ffd54f";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, 11, Math.max(1, larg - 2), A - 32);
+    }
+  }
+
+  // Item 3: o retângulo do trecho que a linha ampliada está vendo.
+  if (estado.janelaAmpliada) {
+    const x = xDe(estado.janelaAmpliada.inicio);
+    const larg = Math.max(2, xDe(estado.janelaAmpliada.fim) - x);
+    ctx.strokeStyle = "#e8e8e8";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, 6, larg, A - 18);
+  }
+
+  // Cabeçote de reprodução.
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(xDe($("player").currentTime), 0);
+  ctx.lineTo(xDe($("player").currentTime), A);
+  ctx.stroke();
+}
+
+function configurarLinhaDoTempo() {
+  const canvas = $("timeline-vod");
+  canvas.addEventListener("click", (evento) => {
+    const dur = duracaoTotal();
+    if (!dur) return;
+    const ret = canvas.getBoundingClientRect();
+    const t = ((evento.clientX - ret.left) / ret.width) * dur;
+    // Clicar num bloco seleciona o clipe (o último desenhado por cima).
+    for (let k = estado.cortes.length - 1; k >= 0; k--) {
+      const corte = estado.cortes[k];
+      if (t >= corte.inicio && t <= corte.fim) {
+        selecionarCorte(corte);
+        return;
+      }
+    }
+    // Clicar fora move o player até aquele momento.
+    $("player").currentTime = Math.min(Math.max(0, t), dur);
+  });
+  // Redesenhar quando o tempo muda, o vídeo carrega ou a janela redimensiona.
+  const player = $("player");
+  player.addEventListener("timeupdate", desenharLinhaDoTempo);
+  player.addEventListener("loadedmetadata", desenharLinhaDoTempo);
+  player.addEventListener("durationchange", desenharLinhaDoTempo);
+  window.addEventListener("resize", desenharLinhaDoTempo);
+}
+
 /* --- filtros ----------------------------------------------------------- */
 
 function configurarFiltros() {
@@ -318,5 +434,6 @@ function configurarFiltros() {
 
 configurarPlayer();
 configurarFiltros();
+configurarLinhaDoTempo();
 iniciarPrevia();
 carregarVideos();
