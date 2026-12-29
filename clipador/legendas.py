@@ -111,6 +111,36 @@ def _criar_ass(transcricao: dict, corte: dict, pasta: Path) -> Path:
     return caminho
 
 
+def gerar_uma(arquivo: Path, corte: dict, transcricao: dict,
+              pasta: Path, destino: Path) -> Path:
+    """Passo 74: renderiza UM corte como vertical 9:16 com legenda — o mesmo
+    passo 27 de `executar`, extraído para o servidor poder chamar clipe a clipe
+    durante o Exportar. `pasta` é o diretório de trabalho (o filtro usa só
+    "legenda.ass", gravado ali); `destino` o arquivo final. Devolve o caminho
+    do vertical pronto."""
+    _criar_ass(transcricao, corte, pasta)
+    # Passo 27: renderiza em .tmp.mp4; só troca para o nome final quando o
+    # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
+    # Ctrl+C não deixa .mp4 final pela metade.
+    tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(arquivo.resolve()),
+            "-filter_complex", FILTRO_VERTICAL,
+            "-map", "[v]", "-map", "0:a",
+            *_args_codec(),
+            "-c:a", "copy",
+            str(tmp.resolve()),
+        ],
+        check=True,
+        cwd=pasta,  # filtro usa só "legenda.ass"
+    )
+    if tmp.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+    tmp.replace(destino)
+    return destino
+
+
 def executar(video: Path, pasta: Path) -> None:
     cortes = ler_json(pasta / "cortes.json")
     transcricao = ler_json(pasta / "transcricao.json")
@@ -131,27 +161,10 @@ def executar(video: Path, pasta: Path) -> None:
             continue
         arquivo = Path(arquivo)
 
-        _criar_ass(transcricao, corte, pasta)
-        destino = pasta_verticais / f"corte_{corte['id']:03d}.mp4"
-        # Passo 27: renderiza em .tmp.mp4; só troca para o nome final quando o
-        # FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes — assim um
-        # Ctrl+C não deixa .mp4 final pela metade.
-        tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", str(arquivo.resolve()),
-                "-filter_complex", FILTRO_VERTICAL,
-                "-map", "[v]", "-map", "0:a",
-                *_args_codec(),
-                "-c:a", "copy",
-                str(tmp.resolve()),
-            ],
-            check=True,
-            cwd=pasta,  # filtro usa só "legenda.ass"
-        )
-        if tmp.stat().st_size == 0:
-            raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
-        tmp.replace(destino)
+        # Passo 74: a renderização de um corte saiu para `gerar_uma` (o
+        # servidor usa a mesma função no Exportar).
+        destino = gerar_uma(arquivo, corte, transcricao, pasta,
+                            pasta_verticais / f"corte_{corte['id']:03d}.mp4")
         print(f"Vertical do corte {corte['id']}: {destino}")
 
 

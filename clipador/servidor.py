@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from clipador import audio, legendas
+from clipador import audio, cortar, legendas
 from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salvar_json
 
 # Passo 66: um pedido por vez (escrita em cortes.json nunca concorre).
@@ -33,6 +33,11 @@ _TRAVA_PROXY = threading.Lock()
 # depois de terminar) para a rota /processamento responder.
 _PROCESSOS: dict[str, subprocess.Popen] = {}
 _TRAVA_PROCESSOS = threading.Lock()
+# Passo 74: exportação por vídeo ("Exportar aprovados") — um thread por vídeo
+# renderiza os aprovados em saida/<nome>/prontos/; o dicionário guarda o estado
+# ({rodando, total, feitos, erros}) para a barra "3 de 12" da página.
+_EXPORTACOES: dict[str, dict] = {}
+_TRAVA_EXPORTACOES = threading.Lock()
 
 # Passo 44 (mesma tolerância de `revisar.py`): só mudou de verdade se a
 # diferença passar disso. Os tempos da tela vêm arredondados.
@@ -135,11 +140,18 @@ def _processo_ativo(nome: str) -> subprocess.Popen | None:
 def _garantir_leitura(nome: str) -> None:
     """Passo 73: enquanto o pipeline roda, a página só lê — qualquer escrita
     em cortes.json/transcricao.json devolve 409 (o processo pode reescrever
-    os mesmos arquivos e perder a edição feita na tela)."""
+    os mesmos arquivos e perder a edição feita na tela). Passo 74: o mesmo
+    vale durante o Exportar, que grava `arquivo` dos clipes em cortes.json."""
     if _processo_ativo(nome) is not None:
         raise HTTPException(
             status_code=409,
             detail="Este vídeo está sendo processado. "
+                   "Espere terminar para editar.")
+    estado = _EXPORTACOES.get(nome)
+    if estado is not None and estado.get("rodando"):
+        raise HTTPException(
+            status_code=409,
+            detail="Este vídeo está sendo exportado. "
                    "Espere terminar para editar.")
 
 
@@ -169,6 +181,70 @@ def _aviso_do_log(pasta: Path, codigo: int | None) -> str | None:
         return " | ".join(falhas[-3:])
     return (f"O processamento terminou com erro (código {codigo}). "
             "Abra Avançado para ver o log.")
+
+
+def _executar_exportacao(nome: str, video: Path, pasta: Path) -> None:
+    """Passo 74: exporta os cortes aprovados — `cortar.cortar_um` corta o
+    clipe, `legendas.gerar_uma` renderiza o vertical com legenda e um .txt
+    (título, descrição, #tags) vai junto, tudo em `saida/<nome>/prontos/`.
+    Erro em um clipe fica registrado em `erros` sem parar os outros. O corpo
+    da função roda num thread; só mexe em `_EXPORTACOES[nome]`."""
+    estado = _EXPORTACOES[nome]
+    try:
+        cortes = ler_json(pasta / "cortes.json")
+        transcricao = ler_json(pasta / "transcricao.json")
+    except (OSError, ValueError) as erro:
+        estado["erros"].append(f"Sem cortes.json/transcricao.json: {erro}")
+        estado["rodando"] = False
+        return
+    aprovados = [corte for corte in cortes
+                 if corte.get("status") == "aprovado"]
+    estado["total"] = len(aprovados)
+
+    prontos = pasta / "prontos"
+    prontos.mkdir(parents=True, exist_ok=True)
+    # Passo 56 (mesma ideia): apaga o que foi exportado antes — o corte pode
+    # ter sido reeditado e um arquivo velho não pode continuar na pasta.
+    for antigo in prontos.glob("corte_*"):
+        try:
+            antigo.unlink()
+        except OSError:
+            pass
+
+    for corte in aprovados:
+        try:
+            cortar.cortar_um(video, pasta, corte)
+            arquivo = corte.get("arquivo")
+            if not arquivo or not Path(arquivo).exists():
+                raise ValueError("corte sem clipe renderizado.")
+            destino = prontos / f"corte_{corte['id']:03d}.mp4"
+            legendas.gerar_uma(Path(arquivo), corte, transcricao,
+                               pasta, destino)
+            # O .txt segue o formato de `textos.salvar_txt`: título,
+            # descrição e #tags (a pasta é outra, o conteúdo é o mesmo).
+            tags = corte.get("tags") or []
+            if isinstance(tags, str):
+                tags = tags.split(",")
+            partes = [(corte.get("titulo") or "").strip(),
+                      (corte.get("descricao") or "").strip()]
+            linha_tags = " ".join(f"#{t.strip().lstrip('#')}"
+                                  for t in tags if t.strip())
+            if linha_tags:
+                partes.append(linha_tags)
+            (prontos / f"corte_{corte['id']:03d}.txt").write_text(
+                "\n\n".join(partes) + "\n", encoding="utf-8")
+        except Exception as erro:
+            estado["erros"].append(f"Corte {corte.get('id')}: {erro}")
+        estado["feitos"] += 1
+
+    # `cortar_um` gravou `arquivo` nos cortes aprovados: salva o JSON para a
+    # página (e o pipeline) verem os caminhos.
+    try:
+        with _TRAVA:
+            salvar_json(pasta / "cortes.json", cortes)
+    except OSError:
+        pass
+    estado["rodando"] = False
 
 
 def _validar_tempos(inicio: float, fim: float, duracao_total: float | None) -> str | None:
@@ -701,6 +777,49 @@ def criar_app() -> FastAPI:
             salvar_json(caminho, cortes)
             textos.salvar_txt(corte, pasta)
         return corte
+
+    @app.post("/api/videos/{nome}/exportar", status_code=202)
+    def exportar_video(nome: str):
+        """Passo 74: exporta só os aprovados — corta o clipe, gera o vertical
+        com legenda e o .txt em `saida/<nome>/prontos/`, num thread em segundo
+        plano (a barra "3 de 12" vem do GET abaixo). Nada é renderizado antes
+        disso: a prévia sempre toca o VOD original."""
+        video, pasta = _video_ou_404(nome)
+        with _TRAVA_EXPORTACOES:
+            # Processando (Passo 73) ou exportando já → 409.
+            _garantir_leitura(nome)
+            estado = _EXPORTACOES.get(nome)
+            if estado is not None and estado["rodando"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Este vídeo já está sendo exportado.")
+            _EXPORTACOES[nome] = {"rodando": True, "total": 0, "feitos": 0,
+                                  "erros": []}
+        threading.Thread(
+            target=_executar_exportacao,
+            args=(nome, video, pasta),
+            daemon=True,
+        ).start()
+        return {"exportando": True}
+
+    @app.get("/api/videos/{nome}/exportar")
+    def exportar_status(nome: str):
+        """Passo 74: estado da exportação para a barra "3 de 12" —
+        {rodando, total, feitos, erros} (valores zeros quando nunca exportou)."""
+        _video_ou_404(nome)
+        estado = _EXPORTACOES.get(nome)
+        if estado is None:
+            return {"rodando": False, "total": 0, "feitos": 0, "erros": []}
+        return dict(estado)
+
+    @app.post("/api/videos/{nome}/abrir-pasta")
+    def abrir_pasta(nome: str):
+        """Passo 74: abre `saida/<nome>/prontos/` no explorador de arquivos."""
+        _video, pasta = _video_ou_404(nome)
+        prontos = pasta / "prontos"
+        prontos.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["explorer", str(prontos)])
+        return {"ok": True}
 
     return app
 

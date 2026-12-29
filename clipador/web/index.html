@@ -25,6 +25,15 @@
         <pre id="log-processamento"></pre>
       </details>
     </div>
+    <!-- Passo 74: exporta os aprovados (corte + vertical com legenda + .txt)
+         para saida/<nome>/prontos/; barra "3 de 12", erros por clipe e botão
+         "Abrir pasta". -->
+    <button id="btn-exportar" type="button" disabled>Exportar aprovados</button>
+    <div id="painel-exportacao" hidden>
+      <span id="texto-exportacao"></span>
+      <ul id="erros-exportacao"></ul>
+      <button id="btn-abrir-pasta" type="button">Abrir pasta</button>
+    </div>
     <ul id="lista-videos"></ul>
   </aside>
 

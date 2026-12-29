@@ -31,6 +31,7 @@ const estado = {
   motivos: [],            // Passo 72: motivos de descarte (vêm do servidor)
   falaSelecionada: null,  // Passo 72: índice da fala clicada na lista
   processando: false,     // Passo 73: pipeline rodando (poll /processamento)
+  exportando: false,      // Passo 74: exportação rodando (poll /exportar)
 };
 
 // Passo 70: cores dos blocos da linha do tempo, iguais às --var do CSS.
@@ -206,13 +207,19 @@ async function selecionarVideo(nome) {
   // Passo 73: verifica se o pipeline já roda para este vídeo e liga o poll.
   atualizarBotaoProcessar();
   atualizarProcessamento();
+  // Passo 74: o mesmo para uma exportação que já esteja em andamento
+  // (estado limpo antes: o poll abaixo repõe se estiver rodando).
+  estado.exportando = false;
+  $("painel-exportacao").hidden = true;
+  atualizarExportacao();
 }
 
 /* --- Passo 73: processar -------------------------------------------------- */
 
 // O botão "Processar" só existe com um vídeo selecionado e nada rodando.
 function atualizarBotaoProcessar() {
-  $("btn-processar").disabled = !estado.video || estado.processando;
+  $("btn-processar").disabled = !estado.video || estado.processando ||
+    estado.exportando;
 }
 
 // Poll de 2 em 2 s enquanto o processamento roda (para quando termina).
@@ -290,6 +297,112 @@ async function processarVideo() {
   $("log-processamento").textContent = "";
   atualizarPaineis();
   agendarPollProcessamento();
+}
+
+/* --- Passo 74: exportar -------------------------------------------------- */
+
+// O botão "Exportar" só existe com um vídeo selecionado, nada rodando e ao
+// menos um corte aprovado (exportar sem aprovados não faz sentido).
+function atualizarBotaoExportar() {
+  const aprovados = estado.cortes.filter(
+    (c) => (c.status || "pendente") === "aprovado");
+  $("btn-exportar").disabled = !estado.video || estado.processando ||
+    estado.exportando || !aprovados.length;
+}
+
+// Poll de 1 em 1 s enquanto a exportação roda (a barra "3 de 12" acompanha).
+function agendarPollExportacao() {
+  clearTimeout(agendarPollExportacao._temporizador);
+  agendarPollExportacao._temporizador = setTimeout(atualizarExportacao, 1000);
+}
+
+// Pergunta ao servidor /exportar e atualiza o painel; continua o poll
+// enquanto `rodando`. Quando termina nesta sessão da página, recarrega a
+// lista e o vídeo (a exportação gravou `arquivo` dos clipes em cortes.json).
+async function atualizarExportacao() {
+  if (!estado.video) {
+    estado.exportando = false;
+    $("painel-exportacao").hidden = true;
+    atualizarBotaoExportar();
+    return;
+  }
+  const nome = estado.video;
+  let dados;
+  try {
+    dados = await api("/api/videos/" + encodeURIComponent(nome) + "/exportar");
+  } catch (erro) {
+    return; // servidor fora do ar: mantém o último estado do painel
+  }
+  if (estado.video !== nome) return; // o usuário trocou de vídeo
+  const estavaExportando = estado.exportando;
+  estado.exportando = dados.rodando;
+  // Só mostra o painel havendo o que relatar: rodando, terminado agora (nesta
+  // sessão da página) ou com erros da última exportação.
+  const mostrar = dados.rodando || estavaExportando ||
+    (dados.erros || []).length > 0;
+  $("painel-exportacao").hidden = !mostrar;
+  if (mostrar) {
+    if (dados.rodando) {
+      $("texto-exportacao").textContent = "Exportando… " + dados.feitos +
+        " de " + dados.total + " prontos";
+    } else if (estavaExportando) {
+      $("texto-exportacao").textContent = dados.total
+        ? "Exportação concluída: " + dados.feitos + " de " + dados.total +
+          " clipe(s)."
+        : "Exportação concluída (nenhum corte aprovado).";
+    } else {
+      $("texto-exportacao").textContent = "Última exportação:";
+    }
+    const listaErros = $("erros-exportacao");
+    listaErros.textContent = "";
+    for (const erro of dados.erros || []) {
+      const item = el("li");
+      item.textContent = erro;
+      listaErros.append(item);
+    }
+  }
+  atualizarBotaoExportar();
+  atualizarPaineis();
+  if (dados.rodando) {
+    agendarPollExportacao();
+  } else {
+    clearTimeout(agendarPollExportacao._temporizador);
+    if (estavaExportando) {
+      await carregarVideos();
+      await selecionarVideo(nome);
+    }
+  }
+}
+
+// Clique em "Exportar aprovados": dispara a exportação em segundo plano e
+// liga o poll da barra "3 de 12".
+async function exportarVideo() {
+  if (!estado.video || estado.processando || estado.exportando) return;
+  try {
+    await apiEnvio("/api/videos/" + encodeURIComponent(estado.video) +
+                   "/exportar", "POST", {});
+  } catch (erro) {
+    avisar("Erro: " + erro.message);
+    return;
+  }
+  estado.exportando = true;
+  $("painel-exportacao").hidden = false;
+  $("texto-exportacao").textContent = "Exportando…";
+  $("erros-exportacao").textContent = "";
+  atualizarPaineis();
+  agendarPollExportacao();
+}
+
+// Clique em "Abrir pasta": o servidor abre `saida/<nome>/prontos/` no
+// explorador de arquivos.
+async function abrirPasta() {
+  if (!estado.video) return;
+  try {
+    await apiEnvio("/api/videos/" + encodeURIComponent(estado.video) +
+                   "/abrir-pasta", "POST", {});
+  } catch (erro) {
+    avisar("Erro: " + erro.message);
+  }
 }
 
 /* --- coluna de cortes -------------------------------------------------- */
@@ -1101,15 +1214,17 @@ function atualizarPaineis() {
   const corte = estado.corteSelecionado;
   const sem = !corte;
   // Passo 73: enquanto o pipeline roda, nada escreve (o servidor devolve
-  // 409; desabilitar aqui só evita o pedido inútil).
+  // 409; desabilitar aqui só evita o pedido inútil). Passo 74: o mesmo
+  // enquanto a exportação roda (ela grava `arquivo` em cortes.json).
   for (const id of ["btn-aprovar", "btn-descartar", "sel-motivo", "sel-tipo",
                     "campo-titulo", "campo-descricao", "campo-tags",
                     "btn-copiar", "btn-gerar-textos",
                     "btn-comecar-aqui", "btn-terminar-aqui"]) {
-    $(id).disabled = sem || estado.processando;
+    $(id).disabled = sem || estado.processando || estado.exportando;
   }
-  // "Novo clipe" existe mesmo sem corte selecionado; só trava processando.
-  $("btn-novo-clipe").disabled = estado.processando;
+  // "Novo clipe" existe mesmo sem corte selecionado; só trava rodando algo.
+  $("btn-novo-clipe").disabled = estado.processando || estado.exportando;
+  atualizarBotaoExportar();
   $("motivo-outro").hidden = true;
   if (sem) {
     $("campo-titulo").value = "";
@@ -1128,8 +1243,10 @@ function atualizarPaineis() {
     $("motivo-outro").hidden = false;
     $("motivo-outro").value = corte.motivo_texto || "";
   }
-  $("btn-aprovar").disabled = status === "aprovado" || estado.processando;
-  $("btn-descartar").disabled = status === "descartado" || estado.processando;
+  $("btn-aprovar").disabled = status === "aprovado" || estado.processando ||
+    estado.exportando;
+  $("btn-descartar").disabled = status === "descartado" ||
+    estado.processando || estado.exportando;
 }
 
 // Envia um PATCH de decisão/tipo e mantém o objeto local em dia.
@@ -1290,6 +1407,9 @@ function configurarPaineis() {
     () => marcarBordaDaFala("fim", true));
   // Passo 73: botão "Processar" da coluna de vídeos.
   $("btn-processar").addEventListener("click", processarVideo);
+  // Passo 74: botões de exportação.
+  $("btn-exportar").addEventListener("click", exportarVideo);
+  $("btn-abrir-pasta").addEventListener("click", abrirPasta);
 }
 
 // Passo 72 item 5: atalhos globais — Espaço toca, A aprova, D descarta,

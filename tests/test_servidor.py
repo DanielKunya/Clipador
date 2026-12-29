@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
-from clipador import servidor  # noqa: E402
+from clipador import cortar, legendas, servidor  # noqa: E402
 from clipador.util import ler_json, salvar_json  # noqa: E402
 
 DURACAO_FAKE = 100.0
@@ -720,5 +721,194 @@ def test_pagina_tem_botao_e_painel_de_processamento(cliente):
     js = cliente.get("/web/app.js").text
     for nome in ["processarVideo", "atualizarProcessamento",
                  "atualizarBotaoProcessar", "agendarPollProcessamento"]:
+        assert nome in js
+    assert "innerHTML" not in js
+
+# --- Passo 74: exportar aprovados ------------------------------------------
+
+
+@pytest.fixture
+def exportacoes(monkeypatch):
+    """Dicionário de exportações limpo e `cortar_um`/`gerar_uma` falsos:
+    nenhum FFmpeg é preciso nos testes do servidor."""
+    monkeypatch.setattr(servidor, "_EXPORTACOES", {})
+
+    def falso_cortar_um(video, pasta, corte):
+        clipe = pasta / "clipes"
+        clipe.mkdir(exist_ok=True)
+        arquivo = clipe / f"corte_{corte['id']:03d}.mp4"
+        arquivo.write_bytes(b"clipe falso")
+        corte["arquivo"] = str(arquivo)
+        return arquivo
+
+    def falso_gerar_uma(arquivo, corte, transcricao, pasta, destino):
+        destino.write_bytes(b"vertical falso")
+        return destino
+
+    monkeypatch.setattr(cortar, "cortar_um", falso_cortar_um)
+    monkeypatch.setattr(legendas, "gerar_uma", falso_gerar_uma)
+    return servidor._EXPORTACOES
+
+
+def _esperar_exportacao(cliente, timeout=10.0):
+    """Espera o thread de exportação terminar (poll no GET até rodando=False)
+    e devolve o estado final."""
+    limite = time.time() + timeout
+    while time.time() < limite:
+        corpo = cliente.get("/api/videos/teste.mp4/exportar").json()
+        if not corpo["rodando"]:
+            return corpo
+        time.sleep(0.02)
+    raise AssertionError("a exportação não terminou a tempo")
+
+
+def _dois_aprovados(tmp_path):
+    cortes = [dict(CORTES_FAKE[0], status="aprovado"), dict(CORTES_FAKE[1])]
+    salvar_json(tmp_path / "saida" / "teste" / "cortes.json", cortes)
+    return cortes
+
+
+def test_exportar_aprovados_gera_prontos_com_txt(cliente, exportacoes,
+                                                  tmp_path):
+    # Só os aprovados são exportados: corte (cortar_um), vertical com legenda
+    # (gerar_uma) e um .txt no formato de textos.salvar_txt, tudo em prontos/.
+    _dois_aprovados(tmp_path)
+    resposta = cliente.post("/api/videos/teste.mp4/exportar")
+    assert resposta.status_code == 202
+    assert resposta.json() == {"exportando": True}
+    corpo = _esperar_exportacao(cliente)
+    assert corpo["total"] == 2
+    assert corpo["feitos"] == 2
+    assert corpo["erros"] == []
+    prontos = tmp_path / "saida" / "teste" / "prontos"
+    for nome in ["corte_001.mp4", "corte_001.txt", "corte_002.mp4",
+                 "corte_002.txt"]:
+        assert (prontos / nome).exists(), f"faltou {nome}"
+    # O .txt sai do corte aprovado: título, descrição e #tags.
+    cortes = _cortes(tmp_path)
+    cortes[1]["titulo"] = "Meu titulo"
+    cortes[1]["descricao"] = "Minha descricao"
+    cortes[1]["tags"] = ["risada", "podcast"]
+    salvar_json(tmp_path / "saida" / "teste" / "cortes.json", cortes)
+    cliente.post("/api/videos/teste.mp4/exportar")
+    _esperar_exportacao(cliente)
+    txt = (prontos / "corte_002.txt").read_text(encoding="utf-8")
+    assert "Meu titulo" in txt
+    assert "Minha descricao" in txt
+    assert "#risada #podcast" in txt
+    # `cortar_um` gravou `arquivo` nos cortes: cortes.json foi atualizado.
+    cortes = _cortes(tmp_path)
+    assert cortes[1]["arquivo"] is not None
+    assert Path(cortes[1]["arquivo"]).exists()
+
+
+def test_exportar_apaga_prontos_antigos(cliente, exportacoes, tmp_path):
+    # Exportar de novo não pode deixar arquivo velho na pasta (o corte pode
+    # ter sido reeditado ou descartado depois da exportação anterior).
+    _dois_aprovados(tmp_path)
+    prontos = tmp_path / "saida" / "teste" / "prontos"
+    prontos.mkdir()
+    velho = prontos / "corte_099.txt"
+    velho.write_text("velho", encoding="utf-8")
+    cliente.post("/api/videos/teste.mp4/exportar")
+    _esperar_exportacao(cliente)
+    assert not velho.exists()
+
+
+def test_exportar_sem_aprovados_finaliza_vazio(cliente, exportacoes,
+                                                tmp_path):
+    # Sem aprovados: nada a exportar, mas a rota ainda funciona e termina.
+    cortes = [dict(CORTES_FAKE[0]), dict(CORTES_FAKE[1], status="pendente",
+                                        origem=None)]
+    salvar_json(tmp_path / "saida" / "teste" / "cortes.json", cortes)
+    cliente.post("/api/videos/teste.mp4/exportar")
+    corpo = _esperar_exportacao(cliente)
+    assert corpo == {"rodando": False, "total": 0, "feitos": 0, "erros": []}
+
+
+def test_exportar_registra_erro_por_clipe_sem_parar(cliente, monkeypatch,
+                                                    tmp_path):
+    # Erro em um clipe (aqui, a legenda) vai para `erros` e os outros saem.
+    _dois_aprovados(tmp_path)
+
+    def gerar_com_falha(arquivo, corte, transcricao, pasta, destino):
+        if corte["id"] == 1:
+            raise RuntimeError("legenda quebrada")
+        destino.write_bytes(b"vertical falso")
+        return destino
+
+    def falso_cortar_um(video, pasta, corte):
+        clipe = pasta / "clipes"
+        clipe.mkdir(exist_ok=True)
+        arquivo = clipe / f"corte_{corte['id']:03d}.mp4"
+        arquivo.write_bytes(b"clipe falso")
+        corte["arquivo"] = str(arquivo)
+        return arquivo
+
+    monkeypatch.setattr(legendas, "gerar_uma", gerar_com_falha)
+    monkeypatch.setattr(cortar, "cortar_um", falso_cortar_um)
+    cliente.post("/api/videos/teste.mp4/exportar")
+    corpo = _esperar_exportacao(cliente)
+    assert corpo["total"] == 2
+    assert corpo["feitos"] == 2
+    assert len(corpo["erros"]) == 1
+    assert "Corte 1" in corpo["erros"][0]
+    assert "legenda quebrada" in corpo["erros"][0]
+    prontos = tmp_path / "saida" / "teste" / "prontos"
+    assert (prontos / "corte_002.mp4").exists()
+    assert not (prontos / "corte_001.mp4").exists()
+
+
+def test_exportar_duplicado_devolve_409(cliente, exportacoes):
+    # Exportação em andamento: segunda chamada devolve 409 e a página só lê.
+    exportacoes["teste.mp4"] = {"rodando": True, "total": 3, "feitos": 1,
+                                "erros": []}
+    resposta = cliente.post("/api/videos/teste.mp4/exportar")
+    assert resposta.status_code == 409
+    assert "exportado" in resposta.json()["detail"]
+    assert cliente.patch("/api/videos/teste.mp4/cortes/1",
+                         json={"nota": 9}).status_code == 409
+    assert cliente.get("/api/videos/teste.mp4/exportar").json() == {
+        "rodando": True, "total": 3, "feitos": 1, "erros": []}
+
+
+def test_exportar_enquanto_processa_devolve_409(cliente, exportacoes,
+                                                 processos):
+    # Passo 73 + 74: com o pipeline rodando, exportar também devolve 409.
+    cliente.post("/api/videos/teste.mp4/processar")
+    assert cliente.post("/api/videos/teste.mp4/exportar").status_code == 409
+
+
+def test_exportar_video_inexistente_devolve_404(cliente, exportacoes):
+    assert cliente.post("/api/videos/nao_existe.mp4/exportar").status_code == 404
+    assert cliente.get("/api/videos/nao_existe.mp4/exportar").status_code == 404
+
+
+def test_exportar_status_sem_historico(cliente, exportacoes):
+    corpo = cliente.get("/api/videos/teste.mp4/exportar").json()
+    assert corpo == {"rodando": False, "total": 0, "feitos": 0, "erros": []}
+
+
+def test_abrir_pasta_abre_o_explorador(cliente, exportacoes, processos,
+                                       tmp_path):
+    # "Abrir pasta" dispara explorer <saida>/<nome>/prontos (cria se faltar).
+    assert not (tmp_path / "saida" / "teste" / "prontos").exists()
+    resposta = cliente.post("/api/videos/teste.mp4/abrir-pasta")
+    assert resposta.status_code == 200
+    proc = PopenFalso.ultima
+    assert proc.args[0] == "explorer"
+    assert proc.args[1].endswith("prontos")
+    assert (tmp_path / "saida" / "teste" / "prontos").is_dir()
+
+
+def test_pagina_tem_botao_e_painel_de_exportacao(cliente):
+    pagina = cliente.get("/").text
+    for id_ in ["btn-exportar", "painel-exportacao", "texto-exportacao",
+                "erros-exportacao", "btn-abrir-pasta"]:
+        assert f'id="{id_}"' in pagina
+    js = cliente.get("/web/app.js").text
+    for nome in ["exportarVideo", "atualizarExportacao",
+                  "atualizarBotaoExportar", "agendarPollExportacao",
+                  "abrirPasta"]:
         assert nome in js
     assert "innerHTML" not in js

@@ -157,6 +157,56 @@ body {
   color: var(--texto-2);
 }
 
+/* --- Passo 74: botão Exportar e painel de exportação -------------------- */
+#btn-exportar {
+  width: 100%;
+  background: var(--fundo);
+  color: var(--texto);
+  border: 1px solid var(--amarelo);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+#btn-exportar:hover { background: #262a31; }
+#btn-exportar:disabled {
+  border-color: var(--borda);
+  color: var(--texto-2);
+  cursor: default;
+}
+#painel-exportacao {
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+#texto-exportacao { color: var(--texto-2); }
+#erros-exportacao {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  color: #e57373;
+  max-height: 140px;
+  overflow-y: auto;
+}
+#erros-exportacao li {
+  word-break: break-word;
+  margin-bottom: 2px;
+}
+#btn-abrir-pasta {
+  width: 100%;
+  background: var(--fundo);
+  color: var(--texto);
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+#btn-abrir-pasta:hover { background: #262a31; }
+
 /* --- filtros --- */
 #filtros {
   display: flex;
