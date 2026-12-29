@@ -80,3 +80,43 @@ def test_executar_pula_cortes_com_textos_editados(tmp_path, monkeypatch):
     # O texto editado continua intacto.
     assert cortes[0]["titulo"] == "meu"
     assert cortes[0]["descricao"] == "minha"
+
+
+def test_executar_apaga_txt_antigos_e_regrava_editados(tmp_path, monkeypatch):
+    # Passo 60: no começo apaga os corte_*.txt antigos; no fim grava o .txt
+    # para todo corte não descartado que tenha título, inclusive o editado.
+    from clipador import textos
+    from clipador.util import salvar_json
+
+    cortes = [
+        {"id": 5, "status": "aprovado", "inicio": 0.0, "fim": 5.0,
+         "textos_editados": True, "titulo": "meu título", "descricao": "d"},
+        {"id": 6, "status": "descartado", "inicio": 0.0, "fim": 5.0,
+         "titulo": "não_gravar"},
+        {"id": 7, "status": "aprovado", "inicio": 0.0, "fim": 5.0},
+    ]
+    pasta = tmp_path / "saida" / "video"
+    clipes = pasta / "clipes"
+    clipes.mkdir(parents=True)
+    salvar_json(pasta / "cortes.json", cortes)
+    salvar_json(pasta / "transcricao.json", {"segmentos": []})
+    # Txt antigo de execução anterior (id que não bate mais com nada).
+    (clipes / "corte_009.txt").write_text("descrição velha", encoding="utf-8")
+
+    def sem_falas(*args, **kwargs):
+        # O corte 7 (sem `textos_editados`) passa pela geração; sem falas a IA
+        # é pulada e o corte fica sem título.
+        raise ValueError("sem falas")
+
+    monkeypatch.setattr(textos, "gerar_para_corte", sem_falas)
+    monkeypatch.setattr(textos.ollama, "generate", lambda **kwargs: None)
+    textos.executar(tmp_path / "video.mp4", pasta)
+
+    # O txt antigo foi apagado e não voltou.
+    assert not (clipes / "corte_009.txt").exists()
+    # O corte editado (com título) ganhou o .txt dele.
+    gravado = (clipes / "corte_005.txt").read_text(encoding="utf-8")
+    assert "meu título" in gravado
+    # Descartado e corte sem título não ganharam .txt.
+    assert not (clipes / "corte_006.txt").exists()
+    assert not (clipes / "corte_007.txt").exists()

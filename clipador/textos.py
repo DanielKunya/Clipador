@@ -2,7 +2,9 @@
 Passo 54: `gerar_para_corte` separa a geração (a tela de revisão usa também);
 `salvar_txt` grava `clipes/corte_XXX.txt` com título, descrição e `#tags`;
 `executar` não sobrescreve mais corte com texto editado pelo usuário
-(`textos_editados`)."""
+(`textos_editados`).
+Passo 60: `executar` apaga os `clipes/corte_*.txt` no começo e grava o .txt
+no fim para todo corte não descartado que tenha título (inclusive editados)."""
 
 from pathlib import Path
 
@@ -65,8 +67,8 @@ def salvar_txt(corte: dict, pasta: Path) -> Path:
     """Passo 54: grava `clipes/corte_XXX.txt` com título, descrição e `#tags`
     prontos para colar na plataforma de publicação. Aceita `tags` como lista
     ou como texto separado por vírgulas."""
-    cipes = pasta / "clipes"
-    cipes.mkdir(parents=True, exist_ok=True)
+    clipes = pasta / "clipes"
+    clipes.mkdir(parents=True, exist_ok=True)
     tags = corte.get("tags") or []
     if isinstance(tags, str):
         tags = tags.split(",")
@@ -75,7 +77,7 @@ def salvar_txt(corte: dict, pasta: Path) -> Path:
               (corte.get("descricao") or "").strip()]
     if linha_tags:
         partes.append(linha_tags)
-    caminho = cipes / f"corte_{corte['id']:03d}.txt"
+    caminho = clipes / f"corte_{corte['id']:03d}.txt"
     caminho.write_text("\n\n".join(partes) + "\n", encoding="utf-8")
     return caminho
 
@@ -83,6 +85,11 @@ def salvar_txt(corte: dict, pasta: Path) -> Path:
 def executar(video: Path, pasta: Path) -> None:
     cortes = ler_json(pasta / "cortes.json")
     transcricao = ler_json(pasta / "transcricao.json")
+
+    # Passo 60: apaga os corte_XXX.txt antigos — ao refazer os id mudam e um
+    # txt pode ficar com a descrição de outro clipe.
+    for antigo in (pasta / "clipes").glob("corte_*.txt"):
+        antigo.unlink()
 
     for corte in cortes:
         if corte["status"] == "descartado":
@@ -103,11 +110,15 @@ def executar(video: Path, pasta: Path) -> None:
         corte["titulo"] = resposta.titulo
         corte["descricao"] = resposta.descricao
         corte["tags"] = resposta.tags
-        # Passo 54: também grava o corte_XXX.txt pronto para publicar.
-        salvar_txt(corte, pasta)
         print(f"Corte {corte['id']}: {corte['titulo']}")
 
     salvar_json(pasta / "cortes.json", cortes)
+
+    # Passo 60: grava o .txt de todo corte não descartado que tenha título
+    # (inclusive os que o usuário editou) — cada corte com o seu próprio txt.
+    for corte in cortes:
+        if corte["status"] != "descartado" and (corte.get("titulo") or "").strip():
+            salvar_txt(corte, pasta)
 
     # Libera a placa.
     ollama.generate(model=config.MODELO_IA, keep_alive=0)

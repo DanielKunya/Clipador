@@ -528,7 +528,7 @@ def executar(video: Path, pasta: Path) -> None:
         salvar_json(caminho, cortes)
         from clipador import textos
         caminho_txt = textos.salvar_txt(corte, pasta)
-        gr.Info(f"Publicação salva: {caminho_txt.name} gravado em cipes/.")
+        gr.Info(f"Publicação salva: {caminho_txt.name} gravado em clipes/.")
         return _estados(cortes, indice, transcricao, pasta, _visiveis())
 
     def gerar_textos(indice):
@@ -554,7 +554,7 @@ def executar(video: Path, pasta: Path) -> None:
         corte["tags"] = list(resposta.tags)
         salvar_json(caminho, cortes)
         caminho_txt = textos.salvar_txt(corte, pasta)
-        gr.Info(f"Textos gerados: {caminho_txt.name} gravado em cipes/.")
+        gr.Info(f"Textos gerados: {caminho_txt.name} gravado em clipes/.")
         return _estados(cortes, indice, transcricao, pasta, _visiveis())
 
     def gerar_legendas():
@@ -641,7 +641,7 @@ def executar(video: Path, pasta: Path) -> None:
 
                 # Passo 54: textos prontos para publicar. "Salvar publicação"
                 # grava em cortes.json (marcando textos_editados) e escreve
-                # cipes/corte_XXX.txt; "Gerar textos" pede à IA.
+                # clipes/corte_XXX.txt; "Gerar textos" pede à IA.
                 campo_titulo = gr.Textbox(value=titulo0, label="Título",
                                           elem_id="campo-titulo")
                 campo_descricao = gr.Textbox(value=descricao0, label="Descrição",
