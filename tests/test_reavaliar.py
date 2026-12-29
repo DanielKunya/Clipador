@@ -180,16 +180,21 @@ def _fake_ollama(monkeypatch):
 
 
 def test_executar_apaga_campos_antigos_e_marca_fora_do_top(tmp_path, monkeypatch):
-    # Passo 49: TOP_REAVALIAR = 1 deixa só o candidato de maior `nota` na
-    # segunda passada; o outro sai com `fora_do_top` e perde as notas velhas.
+    # Passo 62: a segunda passada avalia 2 * limite_de_cortes(duracao). Com o
+    # limite simulado em 1, os 2 candidatos de maior `nota` são reavaliados; o
+    # de menor nota sai com `fora_do_top` e perde as notas velhas.
+    from clipador import selecionar as selecionar_mod
     _fake_ollama(monkeypatch)
-    monkeypatch.setattr(config, "TOP_REAVALIAR", 1)
+    monkeypatch.setattr(selecionar_mod, "limite_de_cortes", lambda duracao: 1)
     (tmp_path / "transcricao.json").write_text(json.dumps(TRANSCRICAO),
                                                encoding="utf-8")
     candidatos = tmp_path / "candidatos.json"
     candidatos.write_text(json.dumps([
         {"inicio": 40.0, "fim": 50.0, "nota": 9, "motivo": "a"},
-        {"inicio": 100.0, "fim": 110.0, "nota": 3, "motivo": "b",
+        {"inicio": 100.0, "fim": 110.0, "nota": 8, "motivo": "c",
+         "nota_final": 9.9, "nota_graca": 10, "nota_valor": 10,
+         "fora_do_top": False},
+        {"inicio": 200.0, "fim": 210.0, "nota": 3, "motivo": "b",
          "nota_final": 9.9, "nota_graca": 10, "nota_valor": 10,
          "fora_do_top": False},
     ]), encoding="utf-8")
@@ -197,15 +202,17 @@ def test_executar_apaga_campos_antigos_e_marca_fora_do_top(tmp_path, monkeypatch
     executar(tmp_path / "video.mp4", tmp_path)
 
     salvos = ler_json(candidatos)
-    # O melhor foi reavaliado: 0.6*8 + 0.2*7 + 0.2*6 = 7.4 (Passo 50).
+    # Os dois melhores foram reavaliados: 0.6*8 + 0.2*7 + 0.2*6 = 7.4 (Passo 50).
     assert salvos[0]["nota_final"] == 7.4
     assert salvos[0]["fora_do_top"] is False
     assert salvos[0]["nota_valor"] == 8
-    # O outro ficou fora do top e as notas de uma execução anterior sumiram.
-    assert salvos[1]["fora_do_top"] is True
-    assert "nota_final" not in salvos[1]
-    assert "nota_graca" not in salvos[1]
-    assert "nota_valor" not in salvos[1]
+    assert salvos[1]["nota_final"] == 7.4
+    assert salvos[1]["fora_do_top"] is False
+    # O de menor nota ficou fora e as notas de uma execução anterior sumiram.
+    assert salvos[2]["fora_do_top"] is True
+    assert "nota_final" not in salvos[2]
+    assert "nota_graca" not in salvos[2]
+    assert "nota_valor" not in salvos[2]
 
 
 def test_executar_usa_eventos_no_contexto(tmp_path, monkeypatch):

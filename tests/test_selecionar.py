@@ -2,7 +2,12 @@
 bônus de risada, cortes em pausas, cauda depois da RISADA e nota_final."""
 
 import config
-from clipador.selecionar import _extender_risada, _pausa_mais_proxima, selecionar
+from clipador.selecionar import (
+    _extender_risada,
+    _pausa_mais_proxima,
+    limite_de_cortes,
+    selecionar,
+)
 
 TRANSCRICAO = {
     "duracao": 1000.0,
@@ -12,6 +17,13 @@ TRANSCRICAO = {
         {"inicio": 300.0, "fim": 320.0, "texto": "falha três"},
     ],
 }
+
+
+def test_limite_de_cortes_proporcional_a_duracao():
+    # Passo 62: 30 min dá 15 (piso), 2 h dá 20 e 6 h dá 60 (10 por hora).
+    assert limite_de_cortes(30 * 60) == 15
+    assert limite_de_cortes(2 * 3600) == 20
+    assert limite_de_cortes(6 * 3600) == 60
 
 
 def test_folga_nao_fica_negativa():

@@ -14,6 +14,7 @@ import ollama
 from pydantic import BaseModel
 
 import config
+from clipador import selecionar as selecionar_mod
 from clipador.util import cli, ler_json, salvar_json
 
 PROMPT = """Você avalia trechos de um vídeo já selecionados por outro sistema.
@@ -88,6 +89,7 @@ def executar(video: Path, pasta: Path) -> None:
 
     transcricao = ler_json(pasta / "transcricao.json")
     candidatos = ler_json(pasta / "candidatos.json")
+    duracao = transcricao["duracao"]
 
     # Passo 49: apaga o que a segunda passada gravou em execuções anteriores,
     # para não contaminar esta (a `nota` da primeira passada fica).
@@ -100,7 +102,8 @@ def executar(video: Path, pasta: Path) -> None:
     caminho_eventos = pasta / "eventos.json"
     eventos = ler_json(caminho_eventos) if caminho_eventos.exists() else None
 
-    melhores = _melhores(candidatos, config.TOP_REAVALIAR)
+    melhores = _melhores(candidatos,
+                         2 * selecionar_mod.limite_de_cortes(duracao))
 
     # Passo 49: marca quem ficou fora do top; `selecionar` ignora esses quando
     # a segunda passada está ligada.

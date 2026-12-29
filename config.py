@@ -9,7 +9,9 @@ SOBREPOSICAO_SEGUNDOS = 30
 FOLGA_ANTES = 5.0
 FOLGA_DEPOIS = 3.0
 NOTA_MINIMA = 6
-MAX_CORTES = 15
+# Passo 62: quantidade de cortes proporcional à duração do vídeo.
+CORTES_POR_HORA = 10       # clipes por hora de vídeo
+MAX_CORTES_MINIMO = 15     # piso para vídeos curtos
 CORTE_MAXIMO = 75
 # Passo 32: nomes dos amigos, do jogo, gírias etc. para guiar a transcrição.
 # Vazio desliga; se preenchido, vira `initial_prompt` do faster-whisper.
@@ -22,7 +24,6 @@ PAUSA_LEGENDA = 0.8
 LETRAS_POR_LINHA = 22
 # Passo 34: segunda passada nos finalistas (etapa `reavaliar`).
 SEGUNDA_PASSADA = True
-TOP_REAVALIAR = 30          # quantos melhores candidatos reavaliar
 CONTEXTO_REAVALIAR = 30.0   # segundos de contexto antes e depois de cada trecho
 BONUS_RISADA = 1.0
 GRITO_DURACAO_MINIMA = 0.4

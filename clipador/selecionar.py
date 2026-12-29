@@ -63,6 +63,13 @@ def _nota_efetiva(candidato: dict) -> float:
     return candidato.get("nota_final", candidato["nota"])
 
 
+def limite_de_cortes(duracao: float) -> int:
+    """Passo 62: teto de cortes proporcional à duração — `CORTES_POR_HORA` por
+    hora, com piso de `MAX_CORTES_MINIMO`. É um teto: a nota mínima continua
+    valendo, e o número final pode ser menor."""
+    return max(config.MAX_CORTES_MINIMO, int(duracao / 3600 * config.CORTES_POR_HORA))
+
+
 def _sobreposicao(a: dict, b: dict) -> float:
     return max(0.0, min(a["fim"], b["fim"]) - max(a["inicio"], b["inicio"]))
 
@@ -144,7 +151,8 @@ def selecionar(candidatos: list[dict], transcricao: dict, duracao: float,
                 break
         if not conflita:
             aceitos.append(corte)
-        if len(aceitos) >= config.MAX_CORTES:
+        # Passo 62: o limite é proporcional à duração (teto, não meta).
+        if len(aceitos) >= limite_de_cortes(duracao):
             break
 
     # 6. Ordena por inicio e numera.
@@ -179,6 +187,12 @@ def executar(video: Path, pasta: Path) -> None:
 
     cortes = selecionar(candidatos, transcricao, duracao, eventos)
     salvar_json(pasta / "cortes.json", cortes)
+
+    # Passo 62: mostra o tamanho da disputa — total de candidatos, quantos
+    # passam da nota mínima e qual o teto proporcional à duração.
+    acima = sum(1 for c in candidatos if _nota_efetiva(c) >= config.NOTA_MINIMA)
+    limite = limite_de_cortes(duracao)
+    print(f"candidatos: {len(candidatos)}, acima da nota: {acima}, limite: {limite}")
 
     for corte in cortes:
         print(f"id {corte['id']}: {_hhmmss(corte['inicio'])} - {_hhmmss(corte['fim'])} "
