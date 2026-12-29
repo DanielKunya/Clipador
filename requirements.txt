@@ -10,6 +10,8 @@ tensorflow
 tensorflow-hub
 setuptools<81
 gradio
+fastapi
+uvicorn
 opencv-python
 Pillow
 pysubs2

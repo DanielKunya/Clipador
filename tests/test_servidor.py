@@ -1,0 +1,243 @@
+"""Passo 66: servidor local (FastAPI) — vídeos, cortes, transcrição,
+corte manual e validações. Os testes rodam sem FFmpeg: a duração vem do
+`transcricao.json` de cada vídeo falso."""
+
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import main  # noqa: E402
+from clipador import servidor  # noqa: E402
+from clipador.util import ler_json, salvar_json  # noqa: E402
+
+DURACAO_FAKE = 100.0
+
+CORTES_FAKE = [
+    {"id": 1, "inicio": 10.0, "fim": 40.0, "nota": 8, "motivo": "engraçado",
+     "status": "pendente", "arquivo": None, "titulo": None, "descricao": None,
+     "tags": []},
+    {"id": 2, "inicio": 50.0, "fim": 80.0, "nota": 10, "motivo": "grito",
+     "status": "aprovado", "origem": "manual", "arquivo": None,
+     "titulo": None, "descricao": None, "tags": [],
+     "avaliado_em": "2026-01-01T00:00:00"},
+]
+
+
+@pytest.fixture
+def cliente(tmp_path, monkeypatch):
+    """Isola o teste num diretório temporário com um vídeo falso de 100 s."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "videos").mkdir()
+    (tmp_path / "videos" / "teste.mp4").write_bytes(b"video falso")
+    pasta = tmp_path / "saida" / "teste"
+    pasta.mkdir(parents=True)
+    salvar_json(pasta / "transcricao.json",
+                {"duracao": DURACAO_FAKE,
+                 "segmentos": [{"inicio": 10.0, "fim": 20.0,
+                                "texto": "ola tudo bem"}]})
+    salvar_json(pasta / "cortes.json", CORTES_FAKE)
+    app = servidor.criar_app()
+    with TestClient(app) as client:
+        yield client
+
+
+def _cortes(tmp_path):
+    return ler_json(tmp_path / "saida" / "teste" / "cortes.json")
+
+
+def test_lista_videos(cliente, tmp_path):
+    resposta = cliente.get("/api/videos")
+    assert resposta.status_code == 200
+    videos = resposta.json()
+    assert len(videos) == 1
+    video = videos[0]
+    assert video["nome"] == "teste.mp4"
+    assert video["duracao"] == DURACAO_FAKE
+    # Sem progresso.json: tudo pendente, etapa atual é a primeira.
+    assert video["etapa"] == main.ETAPAS[0]
+    assert video["cortes"] == 2
+
+
+def test_lista_videos_etapa_avanca_com_progresso(cliente, tmp_path):
+    salvar_json(tmp_path / "saida" / "teste" / "progresso.json",
+                {"audio": "concluido", "transcrever": "concluido"})
+    videos = cliente.get("/api/videos").json()
+    assert videos[0]["etapa"] == "eventos"
+
+
+def test_get_cortes_e_transcricao(cliente):
+    cortes = cliente.get("/api/videos/teste.mp4/cortes").json()
+    assert [c["id"] for c in cortes] == [1, 2]
+    transcricao = cliente.get("/api/videos/teste.mp4/transcricao").json()
+    assert transcricao["duracao"] == DURACAO_FAKE
+    assert transcricao["segmentos"][0]["texto"] == "ola tudo bem"
+
+
+def test_nome_invalido_devolve_404(cliente):
+    assert cliente.get("/api/videos/nao_existe.mp4/cortes").status_code == 404
+    assert cliente.get("/api/videos/outra.txt/cortes").status_code == 404
+
+
+def test_patch_tempos_primeira_vez_grava_originais_da_ia(cliente, tmp_path):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"inicio": 12.0, "fim": 45.0})
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["inicio"] == 12.0
+    assert corte["fim"] == 45.0
+    # Passo 44: primeira mudança grava os tempos originais da IA.
+    assert corte["inicio_ia"] == 10.0
+    assert corte["fim_ia"] == 40.0
+    assert corte["ajustado_manualmente"] is True
+    # E ficou gravado em cortes.json.
+    salvo = _cortes(tmp_path)[0]
+    assert salvo["inicio"] == 12.0 and salvo["ajustado_manualmente"] is True
+
+
+def test_patch_tempos_dentro_da_tolerancia_nao_muda_nada(cliente, tmp_path):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"inicio": 10.01, "fim": 40.0})
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["inicio"] == 10.0
+    assert "inicio_ia" not in corte
+    assert "ajustado_manualmente" not in corte
+
+
+@pytest.mark.parametrize("corpo", [
+    {"inicio": 90.0, "fim": 120.0},          # passa do fim do vídeo
+    {"inicio": 10.0, "fim": 12.0},           # curto demais (2 s)
+    {"inicio": 10.0, "fim": 300.0},          # longo demais
+    {"inicio": 40.0, "fim": 40.0},           # início == fim
+    {"inicio": -5.0, "fim": 20.0},           # início negativo
+])
+def test_patch_tempos_invalidos(cliente, corpo):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1", json=corpo)
+    assert resposta.status_code == 422
+
+
+def test_patch_status_aprovar_salva_categoria_e_limpa_descarte(cliente, tmp_path):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"status": "aprovado",
+                                   "categoria": "interessante",
+                                   "motivo_descarte": "repetido"})
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["status"] == "aprovado"
+    assert corte["categoria"] == "interessante"
+    # Passo 51: aprovar remove os campos de descarte.
+    assert "motivo_descarte" not in corte
+    assert "avaliado_em" in corte
+
+
+def test_patch_descartar_com_outro_guarda_texto(cliente):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"status": "descartado",
+                                   "motivo_descarte": "outro",
+                                   "motivo_texto": " já vi esse jogo"})
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["status"] == "descartado"
+    assert corte["motivo_descarte"] == "outro"
+    # O texto é gravado sem as bordas (mesma regra da revisão Gradio).
+    assert corte["motivo_texto"] == "já vi esse jogo"
+
+
+def test_patch_descartar_sem_motivo_devolve_422(cliente):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"status": "descartado"})
+    assert resposta.status_code == 422
+
+
+def test_patch_categoria_invalida_devolve_422(cliente):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"categoria": "engracadinho"})
+    assert resposta.status_code == 422
+
+
+def test_patch_status_invalido_devolve_422(cliente):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"status": "talvez"})
+    assert resposta.status_code == 422
+
+
+def test_patch_textos_marca_editados_e_grava_txt(cliente, tmp_path):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"titulo": "Meu título",
+                                   "descricao": "Minha descrição",
+                                   "tags": ["clipador", "ktv"]})
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["titulo"] == "Meu título"
+    assert corte["textos_editados"] is True
+    assert corte["tags"] == ["clipador", "ktv"]
+    # Passo 54: o texto também vai para clipes/corte_XXX.txt.
+    txt = (tmp_path / "saida" / "teste" / "clipes" / "corte_001.txt").read_text(
+        encoding="utf-8")
+    assert "Meu título" in txt and "#ktv" in txt
+
+
+def test_patch_corte_inexistente_devolve_404(cliente):
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/99",
+                             json={"status": "aprovado"})
+    assert resposta.status_code == 404
+
+
+def test_post_corte_manual(cliente, tmp_path):
+    resposta = cliente.post("/api/videos/teste.mp4/cortes",
+                            json={"inicio": 60.0, "fim": 90.0})
+    assert resposta.status_code == 201
+    corte = resposta.json()
+    assert corte["id"] == 3
+    assert corte["origem"] == "manual"
+    assert corte["nota"] == 10
+    assert corte["status"] == "aprovado"
+    assert corte["arquivo"] is None
+    assert len(_cortes(tmp_path)) == 3
+
+
+@pytest.mark.parametrize("corpo", [
+    {"inicio": 95.0, "fim": 105.0},   # passa do fim do vídeo
+    {"inicio": 10.0, "fim": 12.0},    # curto demais
+    {"inicio": 30.0, "fim": 250.0},   # longo demais
+])
+def test_post_manual_invalido_devolve_422(cliente, tmp_path, corpo):
+    resposta = cliente.post("/api/videos/teste.mp4/cortes", json=corpo)
+    assert resposta.status_code == 422
+    # Nada foi gravado.
+    assert len(_cortes(tmp_path)) == 2
+
+
+def test_delete_so_apaga_corte_manual(cliente, tmp_path):
+    # Corte da IA: 403.
+    resposta = cliente.delete("/api/videos/teste.mp4/cortes/1")
+    assert resposta.status_code == 403
+    # Manual: apaga e grava.
+    resposta = cliente.delete("/api/videos/teste.mp4/cortes/2")
+    assert resposta.status_code == 200
+    assert [c["id"] for c in _cortes(tmp_path)] == [1]
+
+
+def test_delete_corte_inexistente_devolve_404(cliente):
+    assert cliente.delete("/api/videos/teste.mp4/cortes/99").status_code == 404
+
+
+def test_servidor_so_em_127001():
+    # Passo 66: o servidor nunca sobe em outra interface.
+    import inspect
+    fonte = inspect.getsource(servidor.iniciar)
+    assert 'host="127.0.0.1"' in fonte
+
+
+def test_trava_e_um_lock():
+    assert isinstance(servidor._TRAVA, type(threading.Lock()))

@@ -2,8 +2,10 @@ name: Testes
 
 # Passo 41: roda os testes a cada push. Passo 56: instala também pydantic,
 # ollama, gradio e pysubs2, para os testes dessas bibliotecas rodarem de
-# verdade. GPU, FFmpeg e o servidor do Ollama continuam sendo simulados nos
-# testes (monkeypatch de subprocess/urlopen) — nada aqui exige máquina real.
+# verdade. Passo 66: fastapi, uvicorn e httpx para os testes do servidor
+# local (TestClient). GPU, FFmpeg e o servidor do Ollama continuam sendo
+# simulados nos testes (monkeypatch de subprocess/urlopen) — nada aqui exige
+# máquina real.
 
 on: push
 
@@ -20,7 +22,7 @@ jobs:
           python-version: "3.11"
 
       - name: Instalar as dependências de teste
-        run: python -m pip install pytest numpy pydantic ollama gradio pysubs2
+        run: python -m pip install pytest numpy pydantic ollama gradio pysubs2 fastapi uvicorn httpx
 
       - name: Rodar os testes
         run: python -m pytest

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Clipador</title>
+<style>
+  /* Passo 66: página mínima do servidor — o layout completo chega no Passo 68. */
+  :root { color-scheme: dark; }
+  body { background: #14161a; color: #e8e8e8; font-family: system-ui, sans-serif;
+         margin: 0; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  #status { color: #9aa0a6; font-size: 13px; }
+  ul { list-style: none; padding: 0; margin-top: 20px; }
+  li { background: #1e2126; border: 1px solid #2c3138; border-radius: 8px;
+       padding: 10px 14px; margin-bottom: 8px; }
+  li b { color: #ffffff; }
+  li span { color: #9aa0a6; font-size: 13px; margin-left: 10px; }
+</style>
+</head>
+<body>
+<h1>Clipador</h1>
+<span id="status">carregando vídeos…</span>
+<ul id="videos"></ul>
+<script>
+  // Passo 66: lista os vídeos de /api/videos. Nome, duração, etapa e
+  // quantidade de cortes entram na página SOMENTE com textContent —
+  // texto vindo do pipeline nunca passa por innerHTML.
+  async function carregarVideos() {
+    const status = document.getElementById("status");
+    const lista = document.getElementById("videos");
+    try {
+      const resposta = await fetch("/api/videos");
+      const videos = await resposta.json();
+      lista.textContent = "";
+      if (!videos.length) {
+        status.textContent = "nenhum vídeo em videos/";
+        return;
+      }
+      status.textContent = videos.length + " vídeo(s) em videos/";
+      for (const v of videos) {
+        const item = document.createElement("li");
+        const nome = document.createElement("b");
+        nome.textContent = v.nome;
+        const detalhe = document.createElement("span");
+        const duracao = v.duracao ? Math.round(v.duracao) + "s" : "?";
+        detalhe.textContent = "etapa: " + v.etapa + " · " + duracao +
+          " · " + v.cortes + " corte(s)";
+        item.append(nome, detalhe);
+        lista.append(item);
+      }
+    } catch (erro) {
+      status.textContent = "erro ao carregar: " + erro;
+    }
+  }
+  carregarVideos();
+</script>
+</body>
+</html>
