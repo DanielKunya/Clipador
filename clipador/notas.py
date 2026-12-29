@@ -19,14 +19,15 @@ from pydantic import BaseModel
 import config
 from clipador.util import cli, ler_json, salvar_json
 
-PROMPT = """Você seleciona momentos engraçados de um vídeo. Cada linha começa com o seu número: L1, L2, L3, ...
-Procure: reações exageradas, quedas e erros inesperados, zoeira entre pessoas, respostas absurdas, *RISADA* e *GRITO*.
-Cada trecho deve incluir a preparação e o desfecho e durar entre 10 e 60 segundos (conte as linhas entre o começo e o fim).
-Categoria: engracado: reações, erros, zoeira. interessante: dica do jogo, história com começo e fim, opinião que gera conversa. A nota mede a força do trecho dentro da categoria.
-Responda com linha_inicio e linha_fim: os números inteiros das linhas L<n> que marcam o começo e o fim do trecho.
-Use somente linhas que existem no bloco; o sistema converte as linhas em segundos.
-Nota: 0-3 sem graça, 4-5 fraco, 6-7 bom, 8-10 muito engraçado.
-Se nada for engraçado, devolva a lista vazia. O motivo deve ter no máximo 15 palavras."""
+PROMPT = """Você seleciona os melhores momentos de uma live para virar vídeo curto. Cada linha começa com o seu número: L1, L2, L3, ...
+Existem dois tipos de momento, e os dois valem igual:
+- engracado: reações exageradas, erros e sustos, zoeira entre pessoas, respostas absurdas, *RISADA* e *GRITO*.
+- interessante: dica útil, história com começo e fim, opinião forte que gera conversa, revelação, emoção, discussão.
+Cada trecho deve incluir a preparação e o desfecho e durar entre 10 e 60 segundos.
+Responda com linha_inicio e linha_fim (os números das linhas L<n>), categoria, nota e motivo.
+Use somente linhas que existem no bloco.
+Nota, dentro do tipo do trecho: 0-3 não prende, 4-5 fraco, 6-7 bom, 8-10 excelente.
+Se não houver momento de nenhum dos dois tipos, devolva a lista vazia. O motivo deve ter no máximo 15 palavras."""
 
 
 class Trecho(BaseModel):
