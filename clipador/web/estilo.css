@@ -169,16 +169,38 @@ body {
 #lista-cortes .estado.descartado { color: var(--vermelho); }
 
 /* --- linha do tempo embaixo --- */
+/* Passo 71: três linhas — barra de botões, linha ampliada e VOD inteiro. */
 #linha-do-tempo {
-  height: 120px;
+  height: 220px;
   border-top: 1px solid var(--borda);
   background: var(--fundo-2);
-  display: flex;
-  /* Passo 70: canvas do VOD inteiro; Passo 71: linha ampliada. */
+  display: grid;
+  grid-template-rows: 30px 1fr 44px;
 }
-#timeline-vod {
+#barra-linha {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px;
+}
+#barra-linha button {
+  background: var(--fundo);
+  color: var(--texto);
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+#barra-linha button:hover { background: #262a31; }
+#barra-linha button.ativo { border-color: var(--verde); color: var(--verde); }
+#aviso { color: var(--amarelo); font-size: 12px; }
+#timeline-zoom, #timeline-vod {
   width: 100%;
   height: 100%;
   display: block;
   cursor: pointer;
+  min-height: 0;
 }
+/* Passo 71: no modo "Novo clipe" o cursor indica arrasto de criação. */
+#timeline-zoom.novo-clipe { cursor: crosshair; }

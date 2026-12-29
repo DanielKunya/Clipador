@@ -416,3 +416,33 @@ def test_linha_do_tempo_do_vod_esta_na_pagina(cliente):
     assert "desenharLinhaDoTempo" in js
     assert "CORES_BLOCO" in js
     assert "innerHTML" not in js
+
+
+# ---------------------------------------------------------------- Passo 71
+
+
+def test_eventos_sem_arquivo_devolve_lista_vazia(cliente):
+    # O fixture não cria eventos.json: a rota responde [] sem quebrar.
+    assert cliente.get("/api/videos/teste.mp4/eventos").json() == []
+
+
+def test_eventos_devolve_o_conteudo_do_arquivo(cliente, tmp_path):
+    eventos = [{"inicio": 10.0, "fim": 12.5, "tipo": "RISADA"},
+               {"inicio": 40.0, "fim": 41.2, "tipo": "GRITO"}]
+    salvar_json(tmp_path / "saida" / "teste" / "eventos.json", eventos)
+    assert cliente.get("/api/videos/teste.mp4/eventos").json() == eventos
+
+
+def test_pagina_tem_a_linha_ampliada_e_os_botoes(cliente):
+    # Passo 71 é maior parte cliente: canvas da linha ampliada, botões de
+    # "Novo clipe" e "Voltar aos tempos da IA" no HTML.
+    pagina = cliente.get("/").text
+    assert 'id="timeline-zoom"' in pagina
+    assert 'id="btn-novo-clipe"' in pagina
+    assert 'id="btn-ia"' in pagina
+    js = cliente.get("/web/app.js").text
+    assert "desenharZoom" in js
+    assert "configurarLinhaAmpliada" in js
+    assert "criarCortePeloArrasto" in js
+    # Regra do projeto: texto da IA só entra via textContent.
+    assert "innerHTML" not in js

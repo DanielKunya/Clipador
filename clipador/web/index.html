@@ -57,6 +57,15 @@
 </main>
 
 <footer id="linha-do-tempo">
+  <!-- Passo 71: barra com "Novo clipe" e "Voltar aos tempos da IA" + avisos. -->
+  <div id="barra-linha">
+    <button id="btn-novo-clipe" type="button">Novo clipe</button>
+    <button id="btn-ia" type="button">Voltar aos tempos da IA</button>
+    <span id="aviso"></span>
+  </div>
+  <!-- Passo 71: linha ampliada — clipe selecionado com folga, forma de onda,
+       falas e marcas de RISADA/GRITO; arrastar borda/meio muda os tempos. -->
+  <canvas id="timeline-zoom"></canvas>
   <!-- Passo 70: o VOD inteiro; cada corte é um bloco colorido pelo estado.
        Clicar num bloco seleciona o clipe; clicar fora move o player. -->
   <canvas id="timeline-vod"></canvas>

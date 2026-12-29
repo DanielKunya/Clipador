@@ -318,6 +318,16 @@ def criar_app() -> FastAPI:
         _video, pasta = _video_ou_404(nome)
         return _grupos_de_legendas(pasta)
 
+    @app.get("/api/videos/{nome}/eventos")
+    def eventos(nome: str):
+        """Passo 71: marcas de RISADA/GRITO da linha ampliada
+        (`eventos.json`; vazio quando o vídeo ainda não tem eventos)."""
+        _video, pasta = _video_ou_404(nome)
+        caminho = pasta / "eventos.json"
+        if not caminho.exists():
+            return []
+        return ler_json(caminho)
+
     @app.get("/api/videos/{nome}/midia")
     def midia(nome: str):
         """Passo 67: o arquivo de vídeo para o `<video>` do navegador.
