@@ -22,12 +22,13 @@ from pathlib import Path
 import gradio as gr
 
 from clipador.cortar import cortar_um
+# Passo 75: regras compartilhadas com o servidor da interface nova
+# (`servidor.py`) — vivem num módulo próprio para as duas telas gravarem os
+# mesmos JSON com as mesmas regras (e sobreviverem à remoção deste arquivo).
+from clipador.regras import (MOTIVOS_DESCARTE,
+                             mudou_tempos as _mudou_tempos,
+                             redistribuir_palavras as _redistribuir_palavras)
 from clipador.util import cli, duracao, ler_json, salvar_json
-
-# Passo 29: motivos registrados no `motivo_descarte` ao descartar.
-# Passo 50: "desinteressante" entrou (mantendo "sem graça").
-MOTIVOS_DESCARTE = ["sem graça", "desinteressante", "começa tarde",
-                    "termina cedo", "longo demais", "repetido", "outro"]
 
 # Passo 50: tipos do radio "Tipo" — (rótulo, valor). O valor gravado em
 # cortes.json é o segundo elemento ("engracado"/"interessante").
@@ -90,20 +91,10 @@ COPIAR_JS = """
 # Passo 36: linha de fala no formato "[1.5s -> 3.0s] texto".
 LINHA_FALA = re.compile(r"^\[(\d+(?:\.\d+)?)s\s*->\s*(\d+(?:\.\d+)?)s\]\s?(.*)$")
 
-# Passo 44: tolerância na comparação de tempos do "Refazer clipe" — só mudou
-# se `abs(novo - antigo) > 0.05` (o arredondamento da tela não conta ajuste).
-TOLERANCIA_TEMPO = 0.05
-
 # Passo 44: erros que contam como "clipe não gerado" (ffmpeg falhou, não
 # existe, disco cheio etc.).
 _ERROS_CORTE = (TypeError, ValueError, OSError, RuntimeError,
                 subprocess.CalledProcessError)
-
-
-def _mudou_tempos(corte: dict, inicio: float, fim: float) -> bool:
-    """Passo 44: os tempos mudaram de verdade (fora da tolerância)?"""
-    return (abs(inicio - corte["inicio"]) > TOLERANCIA_TEMPO
-            or abs(fim - corte["fim"]) > TOLERANCIA_TEMPO)
 
 
 def _segmentos_do_corte(corte: dict, transcricao: dict) -> list[dict]:
@@ -120,29 +111,6 @@ def _parsear_linha(linha: str):
     if not m:
         return None
     return float(m.group(1)), float(m.group(2)), m.group(3)
-
-
-def _redistribuir_palavras(seg: dict) -> None:
-    """Passo 36: recria as palavras do segmento a partir do texto corrigido,
-    distribuindo o tempo do segmento proporcionalmente ao tamanho de cada
-    palavra (com o espaço depois dela). Assim o destaque palavra a palavra das
-    legendas continua funcionando depois da correção."""
-    palavras = seg["texto"].strip().split()
-    if not palavras:
-        seg["palavras"] = []
-        return
-    duracao = max(0.0, seg["fim"] - seg["inicio"])
-    pesos = [len(p) + 1 for p in palavras]
-    total = sum(pesos)
-    atual = seg["inicio"]
-    novas = []
-    for p, peso in zip(palavras, pesos):
-        fim = min(atual + duracao * peso / total, seg["fim"])
-        novas.append({"inicio": round(atual, 2), "fim": round(fim, 2),
-                      "palavra": " " + p})
-        atual = fim
-    novas[-1]["fim"] = seg["fim"]
-    seg["palavras"] = novas
 
 
 def _rotulos(cortes: list[dict], indices: list[int]) -> list[tuple[str, int]]:

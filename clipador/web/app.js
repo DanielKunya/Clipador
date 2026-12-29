@@ -405,6 +405,23 @@ async function abrirPasta() {
   }
 }
 
+/* Passo 75: clique em "Encerrar" (topo) — confirma e pede ao servidor para
+ * matar a si mesmo e ao pipeline em andamento (os ffmpeg filhos vão junto).
+ * Depois disso a página para de responder; na janela do Clipador ela fecha
+ * junto com o processo. */
+async function encerrarServidor() {
+  const confirmado = window.confirm(
+    "Encerrar o Clipador? O processamento em andamento será interrompido.");
+  if (!confirmado) return;
+  try {
+    await apiEnvio("/api/encerrar", "POST", {});
+    avisar("Encerrando…");
+  } catch (erro) {
+    // O servidor pode morrer antes de responder — também é o esperado.
+    avisar("Encerrando…");
+  }
+}
+
 /* --- coluna de cortes -------------------------------------------------- */
 
 function cortesVisiveis() {
@@ -1410,6 +1427,8 @@ function configurarPaineis() {
   // Passo 74: botões de exportação.
   $("btn-exportar").addEventListener("click", exportarVideo);
   $("btn-abrir-pasta").addEventListener("click", abrirPasta);
+  // Passo 75: botão "Encerrar" do topo.
+  $("btn-encerrar").addEventListener("click", encerrarServidor);
 }
 
 // Passo 72 item 5: atalhos globais — Espaço toca, A aprova, D descarta,

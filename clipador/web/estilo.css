@@ -35,6 +35,18 @@ body {
 }
 #topo h1 { font-size: 18px; margin: 0; }
 #status-servidor { color: var(--texto-2); font-size: 13px; }
+/* Passo 75: botão "Encerrar" no topo — destaque em vermelho. */
+#btn-encerrar {
+  margin-left: auto;
+  background: var(--fundo);
+  color: var(--vermelho);
+  border: 1px solid var(--vermelho);
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+#btn-encerrar:hover { background: #262a31; }
 
 /* --- três colunas --- */
 #colunas {

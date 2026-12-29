@@ -22,6 +22,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from clipador import audio, cortar, legendas
+# Passo 75: regras compartilhadas com a revisão Gradio (`revisar.py`) — ficam
+# num módulo próprio para sobreviver quando `revisar.py` for apagado.
+from clipador.regras import (MOTIVOS_DESCARTE,
+                             mudou_tempos as _mudou_tempos,
+                             redistribuir_palavras as _redistribuir_palavras)
 from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salvar_json
 
 # Passo 66: um pedido por vez (escrita em cortes.json nunca concorre).
@@ -39,19 +44,10 @@ _TRAVA_PROCESSOS = threading.Lock()
 _EXPORTACOES: dict[str, dict] = {}
 _TRAVA_EXPORTACOES = threading.Lock()
 
-# Passo 44 (mesma tolerância de `revisar.py`): só mudou de verdade se a
-# diferença passar disso. Os tempos da tela vêm arredondados.
-TOLERANCIA_TEMPO = 0.05
-
 # Passo 66: limites de duração de um clipe (em segundos), válidos para o
 # corte manual e para ajustar os tempos de um corte existente.
 CLIPES_MINIMO = 3.0
 CLIPES_MAXIMO = 180.0
-
-# Passo 29 (mesmos motivos de `revisar.py`): registrados no
-# `motivo_descarte` ao descartar.
-MOTIVOS_DESCARTE = ["sem graça", "desinteressante", "começa tarde",
-                    "termina cedo", "longo demais", "repetido", "outro"]
 
 # Passo 50 (mesmos tipos de `revisar.py`): valores do radio "Tipo".
 TIPOS_CORTE = ("engracado", "interessante")
@@ -274,13 +270,6 @@ def _cortes_ou_404(pasta: Path) -> tuple[list[dict], Path]:
     return ler_json(caminho), caminho
 
 
-def _mudou_tempos(corte: dict, inicio: float, fim: float) -> bool:
-    """Passo 44 (mesma regra de `revisar.py`): os tempos mudaram de verdade
-    (fora da tolerância)?"""
-    return (abs(inicio - corte["inicio"]) > TOLERANCIA_TEMPO
-            or abs(fim - corte["fim"]) > TOLERANCIA_TEMPO)
-
-
 def _codec_e_navegavel(video: Path) -> bool:
     """Passo 67: H.264 com AAC dentro de MP4 o navegador toca nativo (com
     Range, para pular). Qualquer outra combinação precisa de proxy. Se o
@@ -390,28 +379,36 @@ def _grupos_de_legendas(pasta: Path) -> list:
             for grupo in legendas._agrupar(palavras)]
 
 
-def _redistribuir_palavras(seg: dict) -> None:
-    """Passo 72 (mesma regra de `revisar.py`): recria as palavras do segmento
-    a partir do texto corrigido, distribuindo o tempo do segmento
-    proporcionalmente ao tamanho de cada palavra (com o espaço depois dela).
-    Assim o destaque palavra a palavra das legendas continua funcionando
-    depois da correção."""
-    palavras = seg["texto"].strip().split()
-    if not palavras:
-        seg["palavras"] = []
-        return
-    duracao = max(0.0, seg["fim"] - seg["inicio"])
-    pesos = [len(p) + 1 for p in palavras]
-    total = sum(pesos)
-    atual = seg["inicio"]
-    novas = []
-    for p, peso in zip(palavras, pesos):
-        fim = min(atual + duracao * peso / total, seg["fim"])
-        novas.append({"inicio": round(atual, 2), "fim": round(fim, 2),
-                      "palavra": " " + p})
-        atual = fim
-    novas[-1]["fim"] = seg["fim"]
-    seg["palavras"] = novas
+# Passo 75: atraso antes de o servidor morrer depois do POST /api/encerrar —
+# dá tempo da página receber a resposta antes de a conexão cair.
+_ATRASO_ENCERRAR = 0.5
+
+
+def _matar_pid(pid: int) -> None:
+    """Passo 75: mata um processo e os filhos — no Windows os ffmpeg filhos do
+    pipeline vão junto com o `taskkill /T /F`; nos outros sistemas, SIGKILL.
+    Erro de processo já morto é ignorado."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True)
+        else:
+            os.kill(pid, 9)
+    except OSError:
+        pass
+
+
+def encerrar_servidor() -> None:
+    """Passo 75: mata o pipeline (o `main.py` em andamento leva os ffmpeg
+    filhos) e o próprio servidor. O POST /api/encerrar chama com atraso para a
+    página receber a resposta; fechar a janela do Clipador mata a árvore do
+    servidor direto no `janela.py` (mesmo `taskkill /T /F`)."""
+    with _TRAVA_PROCESSOS:
+        pids = [proc.pid for proc in _PROCESSOS.values()
+                if proc.poll() is None]
+    for pid in pids:
+        _matar_pid(pid)
+    os._exit(0)
 
 
 def criar_app() -> FastAPI:
@@ -821,17 +818,27 @@ def criar_app() -> FastAPI:
         subprocess.Popen(["explorer", str(prontos)])
         return {"ok": True}
 
+    @app.post("/api/encerrar")
+    def encerrar():
+        """Passo 75: botão "Encerrar" — mata o `main.py` em andamento (com os
+        ffmpeg filhos) e o próprio servidor. A morte acontece depois de um
+        atraso curto para a página receber a resposta."""
+        threading.Timer(_ATRASO_ENCERRAR, encerrar_servidor).start()
+        return {"encerrado": True}
+
     return app
 
 
 app = criar_app()
 
 
-def iniciar() -> None:
-    """Passo 66: sobe o servidor em 127.0.0.1 (nunca em outra interface)."""
+def iniciar(porta: int = 8765) -> None:
+    """Passo 66: sobe o servidor em 127.0.0.1 (nunca em outra interface).
+    Passo 75: aceita a porta como parâmetro — `janela.py` passa uma porta
+    livre encontrada no momento de abrir."""
     import uvicorn
-    print("Clipador em http://127.0.0.1:8765 — feche esta janela para parar.")
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+    print(f"Clipador em http://127.0.0.1:{porta} — feche esta janela para parar.")
+    uvicorn.run(app, host="127.0.0.1", port=porta)
 
 
 if __name__ == "__main__":
