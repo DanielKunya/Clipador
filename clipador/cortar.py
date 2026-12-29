@@ -37,13 +37,21 @@ def cortar_um(video: Path, pasta: Path, corte: dict) -> None:
     ]
     if len(faixas) == 1:
         # Passo 33: comportamento antigo, uma faixa só.
-        args += ["-map", f"0:a:{faixas[0]}", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+        # Passo 64: `aresample=async=1:first_pts=0` ANTES do loudnorm —
+        # reconstrói a timeline do áudio para buracos na gravação da live não
+        # deixarem som e legenda adiantados.
+        args += ["-map", f"0:a:{faixas[0]}",
+                 "-af", "aresample=async=1:first_pts=0,"
+                        "loudnorm=I=-14:TP=-1.5:LRA=11"]
     else:
         # Passo 33: mistura as faixas sem normalização e aplica loudnorm depois.
         entradas = "".join(f"[0:a:{i}]" for i in faixas)
-        filtro = f"{entradas}amix=inputs={len(faixas)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]"
+        filtro = (f"{entradas}amix=inputs={len(faixas)}:normalize=0,"
+                  f"aresample=async=1:first_pts=0,"
+                  f"loudnorm=I=-14:TP=-1.5:LRA=11[a]")
         args += ["-filter_complex", filtro, "-map", "[a]"]
-    args += _args_codec() + [
+    # Passo 64: taxa de quadros constante na saída (VOD de live pode vir VFR).
+    args += ["-fps_mode", "cfr"] + _args_codec() + [
         "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
         str(tmp),
     ]

@@ -66,11 +66,17 @@ def executar(video: Path, pasta: Path) -> None:
     args = ["ffmpeg", "-y", "-i", str(video)]
     if len(faixas) == 1:
         # Passo 33: comportamento antigo, uma faixa só.
-        args += ["-vn", "-map", f"0:a:{faixas[0]}"]
+        # Passo 64: `aresample=async=1` reconstrói a timeline do áudio (buracos
+        # na gravação da live não "encolhem" o som); `first_pts=0` ancora o
+        # começo no zero.
+        args += ["-vn", "-map", f"0:a:{faixas[0]}",
+                 "-af", "aresample=async=1:first_pts=0"]
     else:
         # Passo 33: mistura as faixas sem normalização e aplica loudnorm depois.
         entradas = "".join(f"[0:a:{i}]" for i in faixas)
-        filtro = f"{entradas}amix=inputs={len(faixas)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]"
+        filtro = (f"{entradas}amix=inputs={len(faixas)}:normalize=0,"
+                  f"aresample=async=1:first_pts=0,"
+                  f"loudnorm=I=-14:TP=-1.5:LRA=11[a]")
         args += ["-vn", "-filter_complex", filtro, "-map", "[a]"]
     args += [
         "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",

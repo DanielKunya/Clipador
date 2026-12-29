@@ -100,3 +100,54 @@ def test_tem_nvenc_sem_ffmpeg_devolve_false(monkeypatch):
     monkeypatch.setattr(util, "_NVENC", None)
     monkeypatch.setattr(util.subprocess, "run", explode)
     assert util.tem_nvenc() is False
+
+
+# --- Passo 64: aresample antes do loudnorm e fps_mode cfr -------------------
+
+def _corte_fake(pasta, tmp_path):
+    corte = {"id": 1, "inicio": 10.0, "fim": 20.0, "status": "pendente"}
+    return corte
+
+
+def _falso_run_cortar(comandos, monkeypatch):
+    """Falso `subprocess.run` que registra o comando e cria o arquivo de saída
+    (o último argumento) com alguns bytes."""
+    def falso_run(cmd, **kwargs):
+        comandos.append(cmd)
+        Path(cmd[-1]).write_bytes(b"xx")
+        return SimpleNamespace(returncode=0)
+    return falso_run
+
+
+def test_cortar_um_uma_faixa_usa_aresample_antes_do_loudnorm_e_cfr(tmp_path, monkeypatch):
+    comandos = []
+    monkeypatch.setattr(cortar, "duracao", lambda video: 100.0)
+    monkeypatch.setattr(cortar, "faixas_a_usar", lambda video: [0])
+    monkeypatch.setattr(cortar, "_args_codec", lambda: ["-c:v", "libx264"])
+    monkeypatch.setattr(cortar.subprocess, "run",
+                        _falso_run_cortar(comandos, monkeypatch))
+    corte = _corte_fake(None, tmp_path)
+    cortar.cortar_um(tmp_path / "video.mp4", tmp_path, corte)
+
+    cmd = comandos[0]
+    # Uma faixa: filtro `-af` com aresample ANTES do loudnorm.
+    filtro = cmd[cmd.index("-af") + 1]
+    assert filtro == "aresample=async=1:first_pts=0,loudnorm=I=-14:TP=-1.5:LRA=11"
+    # Saída em taxa de quadros constante.
+    assert cmd[cmd.index("-fps_mode") + 1] == "cfr"
+
+
+def test_cortar_um_varias_faixas_usam_aresample_antes_do_loudnorm_e_cfr(tmp_path, monkeypatch):
+    comandos = []
+    monkeypatch.setattr(cortar, "duracao", lambda video: 100.0)
+    monkeypatch.setattr(cortar, "faixas_a_usar", lambda video: [0, 1])
+    monkeypatch.setattr(cortar, "_args_codec", lambda: ["-c:v", "libx264"])
+    monkeypatch.setattr(cortar.subprocess, "run",
+                        _falso_run_cortar(comandos, monkeypatch))
+    corte = _corte_fake(None, tmp_path)
+    cortar.cortar_um(tmp_path / "video.mp4", tmp_path, corte)
+
+    cmd = comandos[0]
+    filtro = cmd[cmd.index("-filter_complex") + 1]
+    assert filtro.index("aresample=async=1:first_pts=0") < filtro.index("loudnorm")
+    assert cmd[cmd.index("-fps_mode") + 1] == "cfr"
