@@ -80,7 +80,7 @@ def tem_nvenc() -> bool:
             resultado = subprocess.run(
                 [
                     "ffmpeg", "-hide_banner",
-                    "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25",
+                    "-f", "lavfi", "-i", "color=c=black:s=256x256:r=25",
                     "-frames:v", "1",
                     "-c:v", "h264_nvenc",
                     "-f", "null", "-",
