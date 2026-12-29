@@ -446,3 +446,145 @@ def test_pagina_tem_a_linha_ampliada_e_os_botoes(cliente):
     assert "criarCortePeloArrasto" in js
     # Regra do projeto: texto da IA só entra via textContent.
     assert "innerHTML" not in js
+
+
+# ---------------------------------------------------------------- Passo 72
+
+
+def test_motivos_devolve_a_lista_do_servidor(cliente):
+    # O painel de decisão recebe os motivos do servidor (fonte única).
+    assert cliente.get("/api/motivos").json() == list(servidor.MOTIVOS_DESCARTE)
+
+
+def _transcricao_com_palavras(tmp_path):
+    """Transcrição com palavras no segmento (como depois da transcrição)."""
+    salvar_json(tmp_path / "saida" / "teste" / "transcricao.json",
+                {"duracao": DURACAO_FAKE,
+                 "segmentos": [{"inicio": 10.0, "fim": 20.0,
+                                "texto": "ola tudo bem",
+                                "palavras": [{"inicio": 10.0, "fim": 13.0,
+                                              "palavra": "ola"},
+                                             {"inicio": 13.0, "fim": 16.0,
+                                              "palavra": "tudo"},
+                                             {"inicio": 16.0, "fim": 20.0,
+                                              "palavra": "bem"}]}]})
+
+
+def test_patch_fala_corrige_texto_e_palavras(cliente, tmp_path):
+    _transcricao_com_palavras(tmp_path)
+    resposta = cliente.patch("/api/videos/teste.mp4/falas/0",
+                             json={"texto": "oi gente toda"})
+    assert resposta.status_code == 200
+    seg = resposta.json()["segmento"]
+    assert seg["texto"] == "oi gente toda"
+    # Palavras recriadas: uma por palavra nova, tempo dentro do segmento.
+    palavras = seg["palavras"]
+    assert [p["palavra"].strip() for p in palavras] == ["oi", "gente", "toda"]
+    assert palavras[0]["inicio"] == 10.0
+    assert palavras[-1]["fim"] == 20.0
+    for anterior, seguinte in zip(palavras, palavras[1:]):
+        assert seguinte["inicio"] >= anterior["inicio"]
+    # E ficou gravado em transcricao.json.
+    salvo = ler_json(tmp_path / "saida" / "teste" / "transcricao.json")
+    assert salvo["segmentos"][0]["texto"] == "oi gente toda"
+
+
+def test_patch_fala_com_mesmo_texto_nao_grava(cliente, tmp_path):
+    _transcricao_com_palavras(tmp_path)
+    caminho = tmp_path / "saida" / "teste" / "transcricao.json"
+    antes = caminho.read_text(encoding="utf-8")
+    resposta = cliente.patch("/api/videos/teste.mp4/falas/0",
+                             json={"texto": "  ola tudo bem  "})
+    assert resposta.status_code == 200
+    # Mesmo texto (só com espaços a mais): o arquivo não é reescrito.
+    assert caminho.read_text(encoding="utf-8") == antes
+
+
+def test_patch_fala_fora_da_transcricao_devolve_404(cliente, tmp_path):
+    _transcricao_com_palavras(tmp_path)
+    corpo = {"texto": "qualquer"}
+    assert cliente.patch("/api/videos/teste.mp4/falas/9",
+                         json=corpo).status_code == 404
+    assert cliente.patch("/api/videos/teste.mp4/falas/-1",
+                         json=corpo).status_code == 404
+
+
+def test_patch_fala_sem_transcricao_devolve_404(cliente, tmp_path):
+    (tmp_path / "saida" / "teste" / "transcricao.json").unlink()
+    resposta = cliente.patch("/api/videos/teste.mp4/falas/0",
+                             json={"texto": "qualquer"})
+    assert resposta.status_code == 404
+
+
+class _RespostaFalsa:
+    """No lugar da resposta da IA (mesmos atributos que `Resposta`)."""
+    titulo = "Titulo da IA"
+    descricao = "Descricao da IA"
+    tags = ["tag1", "tag2"]
+
+
+def test_gerar_textos_preenche_campos_e_grava_txt(cliente, tmp_path, monkeypatch):
+    from clipador import textos
+    monkeypatch.setattr(textos, "gerar_para_corte",
+                        lambda corte, transcricao: _RespostaFalsa())
+    resposta = cliente.post("/api/videos/teste.mp4/gerar-textos?corte_id=1")
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["titulo"] == "Titulo da IA"
+    assert corte["descricao"] == "Descricao da IA"
+    assert corte["tags"] == ["tag1", "tag2"]
+    # Ficou gravado em cortes.json e em clipes/corte_001.txt.
+    assert _cortes(tmp_path)[0]["titulo"] == "Titulo da IA"
+    assert (tmp_path / "saida" / "teste" / "clipes" / "corte_001.txt").exists()
+
+
+def test_gerar_textos_em_corte_manual_devolve_400(cliente):
+    # Corte manual (id 2 do fixture): o detail manda digitar na mão.
+    resposta = cliente.post("/api/videos/teste.mp4/gerar-textos?corte_id=2")
+    assert resposta.status_code == 400
+    assert "manuais" in resposta.json()["detail"]
+
+
+def test_gerar_textos_sem_falas_devolve_400(cliente, monkeypatch):
+    from clipador import textos
+
+    def sem_falas(corte, transcricao):
+        raise ValueError("o corte não tem falas.")
+
+    monkeypatch.setattr(textos, "gerar_para_corte", sem_falas)
+    resposta = cliente.post("/api/videos/teste.mp4/gerar-textos?corte_id=1")
+    assert resposta.status_code == 400
+    assert "Textos não gerados" in resposta.json()["detail"]
+
+
+def test_gerar_textos_com_ollama_fechado_devolve_502(cliente, monkeypatch):
+    from clipador import textos
+
+    def falhou(corte, transcricao):
+        raise RuntimeError("ConnectionError")
+
+    monkeypatch.setattr(textos, "gerar_para_corte", falhou)
+    resposta = cliente.post("/api/videos/teste.mp4/gerar-textos?corte_id=1")
+    assert resposta.status_code == 502
+    assert "Ollama" in resposta.json()["detail"]
+
+
+def test_gerar_textos_corte_inexistente_devolve_404(cliente):
+    resposta = cliente.post("/api/videos/teste.mp4/gerar-textos?corte_id=99")
+    assert resposta.status_code == 404
+
+
+def test_pagina_tem_paineis_de_decisao_textos_e_falas(cliente):
+    # Passo 72 é maior parte cliente: os painéis ficam no HTML e as rotinas
+    # no app.js (só textContent, regra do projeto).
+    pagina = cliente.get("/").text
+    for id_ in ["painel-decisao", "painel-textos", "area-falas",
+                "lista-falas", "btn-aprovar", "btn-descartar", "sel-motivo",
+                "btn-gerar-textos", "btn-copiar", "btn-comecar-aqui",
+                "btn-terminar-aqui", "btn-proximo"]:
+        assert f'id="{id_}"' in pagina
+    js = cliente.get("/web/app.js").text
+    for nome in ["renderizarFalas", "editarFala", "atualizarPaineis",
+                 "configurarPaineis", "configurarAtalhos", "proximoPendente"]:
+        assert nome in js
+    assert "innerHTML" not in js

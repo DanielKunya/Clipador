@@ -27,6 +27,9 @@ const estado = {
   novoClipe: false,       // Passo 71: modo "arrastar cria corte manual"
   arrasto: null,          // Passo 71: arrasto em andamento na linha ampliada
   desfazer: [],           // Passo 71: pilha de Ctrl+Z (tempos/estado)
+  falas: [],              // Passo 72: segmentos da transcrição (falas)
+  motivos: [],            // Passo 72: motivos de descarte (vêm do servidor)
+  falaSelecionada: null,  // Passo 72: índice da fala clicada na lista
 };
 
 // Passo 70: cores dos blocos da linha do tempo, iguais às --var do CSS.
@@ -179,6 +182,18 @@ async function selecionarVideo(nome) {
   } catch (erro) {
     estado.picos = null;
   }
+  // Passo 72: falas da transcrição (a mesma rota /transcricao do servidor).
+  estado.falas = [];
+  estado.falaSelecionada = null;
+  try {
+    const transcricao = await api(
+      "/api/videos/" + encodeURIComponent(nome) + "/transcricao");
+    estado.falas = transcricao.segmentos || [];
+  } catch (erro) {
+    estado.falas = [];
+  }
+  renderizarFalas();
+  atualizarPaineis();
   estado.janelaId = null;
   estado.arrasto = null;
   estado.desfazer = [];
@@ -245,6 +260,9 @@ function renderizarCortes() {
 // para no fim dele (ver o timeupdate abaixo).
 function selecionarCorte(corte) {
   estado.corteSelecionado = corte;
+  estado.falaSelecionada = null;
+  renderizarFalas();
+  atualizarPaineis();
   const player = $("player");
   player.currentTime = corte.inicio;
   renderizarCortes();
@@ -897,6 +915,230 @@ function configurarLinhaAmpliada() {
   window.addEventListener("resize", desenharZoom);
 }
 
+/* --- Passo 72: falas, decisão, textos e atalhos ------------------------ */
+
+// Renderiza a lista de falas (transcrição). Texto da IA entra só por
+// textContent; clicar leva o player até a fala; duplo clique corrige o
+// texto (mesma regra de `salvar_texto`, no servidor).
+function renderizarFalas() {
+  const lista = $("lista-falas");
+  lista.textContent = "";
+  for (let i = 0; i < estado.falas.length; i++) {
+    const seg = estado.falas[i];
+    const item = el("li");
+    if (estado.falaSelecionada === i) item.classList.add("selecionado");
+    item.append(el("span", "hora", fmtTempo(seg.inicio)));
+    item.append(el("span", null, seg.texto));
+    item.addEventListener("click", () => {
+      estado.falaSelecionada = i;
+      $("player").currentTime = seg.inicio;
+      renderizarFalas();
+    });
+    item.addEventListener("dblclick", () => editarFala(i, item));
+    lista.append(item);
+  }
+  if (!estado.falas.length) {
+    lista.append(el("li", null, "Sem transcrição — rode a transcrição primeiro."));
+  }
+}
+
+// Duplo clique numa fala: campo de edição no lugar do texto; Enter ou sair
+// do campo salva (PATCH /falas/{indice}); ESC cancela.
+function editarFala(indice, item) {
+  const seg = estado.falas[indice];
+  item.textContent = "";
+  item.append(el("span", "hora", fmtTempo(seg.inicio)));
+  const campo = el("input");
+  campo.type = "text";
+  campo.value = seg.texto;
+  let enviando = false;
+  const salvar = async () => {
+    if (enviando) return;
+    enviando = true;
+    const novo = campo.value.trim();
+    if (novo && novo !== seg.texto.trim()) {
+      try {
+        const resposta = await apiEnvio(
+          "/api/videos/" + encodeURIComponent(estado.video) +
+          "/falas/" + indice, "PATCH", { texto: novo });
+        estado.falas[indice] = resposta.segmento;
+        avisar("Fala corrigida.");
+      } catch (erro) {
+        avisar("Erro ao corrigir a fala: " + erro.message);
+      }
+    }
+    renderizarFalas();
+  };
+  campo.addEventListener("keydown", (evento) => {
+    evento.stopPropagation();
+    if (evento.key === "Enter") { evento.preventDefault(); salvar(); }
+    if (evento.key === "Escape") { evento.preventDefault(); renderizarFalas(); }
+  });
+  campo.addEventListener("blur", salvar);
+  item.append(campo);
+  campo.focus();
+  campo.select();
+}
+
+// Ajusta o clipe selecionado: com `usarFala`, a fala escolhida na lista
+// vale; sem fala selecionada (ou sem `usarFala`), usa o tempo do player.
+async function marcarBordaDaFala(borda, usarFala) {
+  const corte = estado.corteSelecionado;
+  if (!corte) { avisar("Selecione um corte primeiro."); return; }
+  const seg = usarFala && estado.falaSelecionada != null
+    ? estado.falas[estado.falaSelecionada] : null;
+  let tempo = seg ? (borda === "inicio" ? seg.inicio : seg.fim)
+                  : $("player").currentTime;
+  tempo = arredondar(tempo);
+  const inicio = borda === "inicio" ? tempo : corte.inicio;
+  const fim = borda === "inicio" ? corte.fim : tempo;
+  if (fim - inicio < CLIPES_MINIMO) {
+    avisar("O clipe precisa de pelo menos " + CLIPES_MINIMO + " segundos.");
+    return;
+  }
+  const antes = { inicio: corte.inicio, fim: corte.fim };
+  try {
+    await salvarTempos(corte, inicio, fim);
+    empurrarDesfazer(corte, antes, { inicio: corte.inicio, fim: corte.fim });
+    renderizarCortes();
+    avisar(borda === "inicio" ? "Início marcado." : "Fim marcado.");
+  } catch (erro) {
+    avisar("Erro: " + erro.message);
+  }
+}
+
+// Passo 72: os painéis acompanham o corte selecionado (campos preenchidos
+// e botões habilitados só com corte).
+function atualizarPaineis() {
+  const corte = estado.corteSelecionado;
+  const sem = !corte;
+  for (const id of ["btn-aprovar", "btn-descartar", "sel-motivo", "sel-tipo",
+                    "campo-titulo", "campo-descricao", "campo-tags",
+                    "btn-copiar", "btn-gerar-textos",
+                    "btn-comecar-aqui", "btn-terminar-aqui"]) {
+    $(id).disabled = sem;
+  }
+  $("motivo-outro").hidden = true;
+  if (sem) {
+    $("campo-titulo").value = "";
+    $("campo-descricao").value = "";
+    $("campo-tags").value = "";
+    return;
+  }
+  $("campo-titulo").value = corte.titulo || "";
+  $("campo-descricao").value = corte.descricao || "";
+  $("campo-tags").value = (corte.tags || []).join(", ");
+  $("sel-tipo").value = corte.categoria || "";
+  const status = corte.status || "pendente";
+  const motivo = corte.motivo_descarte || "";
+  $("sel-motivo").value = motivo || estado.motivos[0] || "";
+  if (motivo === "outro") {
+    $("motivo-outro").hidden = false;
+    $("motivo-outro").value = corte.motivo_texto || "";
+  }
+  $("btn-aprovar").disabled = status === "aprovado";
+  $("btn-descartar").disabled = status === "descartado";
+}
+
+// Envia um PATCH de decisão/tipo e mantém o objeto local em dia.
+async function patchCorte(corpo) {
+  const corte = estado.corteSelecionado;
+  if (!corte) { avisar("Selecione um corte primeiro."); return; }
+  try {
+    const atualizado = await apiEnvio(caminhoCortes() + "/" + corte.id,
+                                      "PATCH", corpo);
+    Object.assign(corte, atualizado);
+    renderizarCortes();
+    return corte;
+  } catch (erro) {
+    avisar("Erro: " + erro.message);
+    return null;
+  }
+}
+
+// Passo 72 item 1: aprovar, descartar (motivo obrigatório; "outro" abre a
+// caixa de texto) e avançar para o próximo pendente.
+async function aprovarCorte() {
+  if (await patchCorte({ status: "aprovado" })) avisar("Corte aprovado.");
+}
+
+async function descartarCorte() {
+  const motivo = $("sel-motivo").value;
+  if (!motivo) { avisar("Escolha o motivo do descarte."); return; }
+  const corpo = { status: "descartado", motivo_descarte: motivo };
+  if (motivo === "outro") {
+    const texto = $("motivo-outro").value.trim();
+    if (!texto) {
+      avisar("Descreva o motivo (campo \"outro\").");
+      $("motivo-outro").focus();
+      return;
+    }
+    corpo.motivo_texto = texto;
+  }
+  if (await patchCorte(corpo)) avisar("Corte descartado.");
+}
+
+function proximoPendente() {
+  const pendentes = estado.cortes
+    .filter((c) => (c.status || "pendente") === "pendente")
+    .sort((a, b) => a.inicio - b.inicio);
+  if (!pendentes.length) { avisar("Não há mais cortes pendentes."); return; }
+  const atual = estado.corteSelecionado;
+  let escolha = pendentes[0];
+  if (atual) {
+    const depois = pendentes.find((c) => c.inicio > atual.inicio);
+    if (depois) escolha = depois;
+  }
+  selecionarCorte(escolha);
+}
+
+// Passo 72 item 4: título, descrição e tags salvam ao sair do campo.
+async function salvarTextosDoCampo() {
+  const corte = estado.corteSelecionado;
+  if (!corte) return;
+  const titulo = $("campo-titulo").value.trim();
+  const descricao = $("campo-descricao").value.trim();
+  const tags = $("campo-tags").value.trim();
+  const corpo = {};
+  if (titulo !== (corte.titulo || "")) corpo.titulo = titulo;
+  if (descricao !== (corte.descricao || "")) corpo.descricao = descricao;
+  if (tags !== (corte.tags || []).join(", ")) corpo.tags = tags;
+  if (!Object.keys(corpo).length) return;
+  const atualizado = await patchCorte(corpo);
+  if (atualizado) avisar("Textos salvos.");
+}
+
+async function copiarTextos() {
+  const corte = estado.corteSelecionado;
+  if (!corte) return;
+  const texto = [corte.titulo || "", corte.descricao || "",
+                 (corte.tags || []).join(", ")].filter(Boolean).join("\n");
+  try {
+    await navigator.clipboard.writeText(texto);
+    avisar("Textos copiados.");
+  } catch (erro) {
+    avisar("Não foi possível copiar: " + erro.message);
+  }
+}
+
+// Passo 72 item 4: a IA preenche título, descrição e tags do corte.
+async function gerarTextosDaIA() {
+  const corte = estado.corteSelecionado;
+  if (!corte) { avisar("Selecione um corte primeiro."); return; }
+  avisar("Gerando textos…");
+  try {
+    const atualizado = await apiEnvio(
+      "/api/videos/" + encodeURIComponent(estado.video) +
+      "/gerar-textos?corte_id=" + corte.id, "POST", {});
+    Object.assign(corte, atualizado);
+    atualizarPaineis();
+    renderizarCortes();
+    avisar("Textos gerados.");
+  } catch (erro) {
+    avisar(erro.message);
+  }
+}
+
 /* --- filtros ----------------------------------------------------------- */
 
 function configurarFiltros() {
@@ -914,11 +1156,126 @@ function configurarFiltros() {
   });
 }
 
+/* --- Passo 72: ligação dos painéis e atalhos --------------------------- */
+
+// Motivos de descarte vêm do servidor (fonte única com `revisar.py`).
+async function carregarMotivos() {
+  try {
+    estado.motivos = await api("/api/motivos");
+  } catch (erro) {
+    estado.motivos = [];
+  }
+  const sel = $("sel-motivo");
+  sel.textContent = "";
+  for (const motivo of estado.motivos) {
+    const opcao = el("option");
+    opcao.value = motivo;
+    opcao.textContent = motivo;
+    sel.append(opcao);
+  }
+}
+
+function configurarPaineis() {
+  $("btn-aprovar").addEventListener("click", aprovarCorte);
+  $("btn-descartar").addEventListener("click", descartarCorte);
+  $("btn-proximo").addEventListener("click", proximoPendente);
+  $("sel-motivo").addEventListener("change", (evento) => {
+    const outro = evento.target.value === "outro";
+    $("motivo-outro").hidden = !outro;
+    if (outro) $("motivo-outro").focus();
+  });
+  $("sel-tipo").addEventListener("change", (evento) => {
+    if (evento.target.value) patchCorte({ categoria: evento.target.value });
+  });
+  for (const id of ["campo-titulo", "campo-descricao", "campo-tags"]) {
+    $(id).addEventListener("blur", salvarTextosDoCampo);
+  }
+  $("btn-copiar").addEventListener("click", copiarTextos);
+  $("btn-gerar-textos").addEventListener("click", gerarTextosDaIA);
+  $("btn-comecar-aqui").addEventListener("click",
+    () => marcarBordaDaFala("inicio", true));
+  $("btn-terminar-aqui").addEventListener("click",
+    () => marcarBordaDaFala("fim", true));
+}
+
+// Passo 72 item 5: atalhos globais — Espaço toca, A aprova, D descarta,
+// I marca início, O marca fim, setas cima/baixo trocam de clipe, setas
+// lado andam 1 s. Todos ignorados enquanto se digita em um campo.
+function configurarAtalhos() {
+  window.addEventListener("keydown", (evento) => {
+    if (evento.ctrlKey || evento.metaKey || evento.altKey) return;
+    const alvo = evento.target;
+    const tag = ((alvo && alvo.tagName) || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" ||
+        (alvo && alvo.isContentEditable)) return;
+    const player = $("player");
+    switch (evento.key) {
+      case " ":
+        evento.preventDefault();
+        if (player.paused) player.play(); else player.pause();
+        break;
+      case "a": case "A":
+        evento.preventDefault();
+        aprovarCorte();
+        break;
+      case "d": case "D":
+        evento.preventDefault();
+        descartarCorte();
+        break;
+      case "i": case "I":
+        evento.preventDefault();
+        marcarBordaDaFala("inicio", false);
+        break;
+      case "o": case "O":
+        evento.preventDefault();
+        marcarBordaDaFala("fim", false);
+        break;
+      case "ArrowUp":
+        evento.preventDefault();
+        trocarClipeSeta(-1);
+        break;
+      case "ArrowDown":
+        evento.preventDefault();
+        trocarClipeSeta(1);
+        break;
+      case "ArrowLeft":
+        evento.preventDefault();
+        player.currentTime = Math.max(0, player.currentTime - 1);
+        break;
+      case "ArrowRight":
+        evento.preventDefault();
+        player.currentTime = Math.min(duracaoTotal() || player.currentTime + 1,
+                                      player.currentTime + 1);
+        break;
+      default:
+        break;
+    }
+  });
+}
+
+// Setas cima/baixo: vai ao clipe pendente/aprovado anterior ou seguinte
+// (na ordem do tempo) a partir do selecionado.
+function trocarClipeSeta(direcao) {
+  const lista = cortesVisiveis();
+  if (!lista.length) return;
+  const atual = estado.corteSelecionado;
+  const indice = atual ? lista.findIndex((c) => c.id === atual.id) : -1;
+  const novo = indice + direcao;
+  if (novo < 0 || novo >= lista.length) {
+    avisar(direcao < 0 ? "Primeiro clipe da lista." : "Último clipe da lista.");
+    return;
+  }
+  selecionarCorte(lista[novo]);
+}
+
 /* --- início ------------------------------------------------------------ */
 
 configurarPlayer();
 configurarFiltros();
 configurarLinhaDoTempo();
 configurarLinhaAmpliada();
+configurarPaineis();
+configurarAtalhos();
 iniciarPrevia();
+carregarMotivos();
 carregarVideos();

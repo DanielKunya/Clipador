@@ -25,6 +25,48 @@
       <canvas id="previa" width="540" height="960"></canvas>
     </div>
     <div id="info-video"></div>
+    <!-- Passo 72: painel de decisão — aprovar, descartar (com motivo),
+         tipo do corte e "Próximo pendente". -->
+    <div id="painel-decisao">
+      <button id="btn-aprovar" type="button">Aprovar</button>
+      <button id="btn-descartar" type="button">Descartar</button>
+      <label>Motivo
+        <select id="sel-motivo"></select>
+      </label>
+      <input id="motivo-outro" type="text"
+             placeholder="Descreva o motivo (outro)" hidden>
+      <label>Tipo
+        <select id="sel-tipo">
+          <option value="">sem tipo</option>
+          <option value="engracado">engraçado</option>
+          <option value="interessante">interessante</option>
+        </select>
+      </label>
+      <button id="btn-proximo" type="button">Próximo pendente</button>
+    </div>
+    <!-- Passo 72: painel de textos — título, descrição e tags salvam
+         sozinhos ao sair do campo; Copiar e Gerar textos (IA). -->
+    <div id="painel-textos">
+      <label>Título <input id="campo-titulo" type="text"></label>
+      <label>Descrição <textarea id="campo-descricao" rows="3"></textarea></label>
+      <label>Tags <input id="campo-tags" type="text"
+                         placeholder="separadas por vírgula"></label>
+      <div id="botoes-textos">
+        <button id="btn-copiar" type="button">Copiar</button>
+        <button id="btn-gerar-textos" type="button">Gerar textos</button>
+      </div>
+    </div>
+    <!-- Passo 72: falas da transcrição — clicar leva o player até a fala;
+         "Começar aqui"/"Terminar aqui" ajustam o clipe; duplo clique
+         corrige o texto da fala. -->
+    <div id="area-falas">
+      <div id="barra-falas">
+        <h3>Falas</h3>
+        <button id="btn-comecar-aqui" type="button">Começar aqui</button>
+        <button id="btn-terminar-aqui" type="button">Terminar aqui</button>
+      </div>
+      <ul id="lista-falas"></ul>
+    </div>
   </section>
 
   <aside id="coluna-cortes">

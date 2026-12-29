@@ -70,6 +70,12 @@ class CorpoManual(BaseModel):
     motivo: str | None = None
 
 
+class CorpoFalas(BaseModel):
+    """Passo 72: correção do texto de uma fala (mesma regra de `salvar_texto`
+    de `revisar.py`)."""
+    texto: str
+
+
 def _video_ou_404(nome: str) -> tuple[Path, Path]:
     """Passo 66: `{nome}` só pode ser um arquivo que existe em `videos/`
     (sem caminho atravessando pastas). Devolve (caminho do vídeo, pasta de
@@ -252,6 +258,30 @@ def _grupos_de_legendas(pasta: Path) -> list:
     palavras.sort(key=lambda p: p[0])
     return [[{"inicio": w[0], "fim": w[1], "palavra": w[2]} for w in grupo]
             for grupo in legendas._agrupar(palavras)]
+
+
+def _redistribuir_palavras(seg: dict) -> None:
+    """Passo 72 (mesma regra de `revisar.py`): recria as palavras do segmento
+    a partir do texto corrigido, distribuindo o tempo do segmento
+    proporcionalmente ao tamanho de cada palavra (com o espaço depois dela).
+    Assim o destaque palavra a palavra das legendas continua funcionando
+    depois da correção."""
+    palavras = seg["texto"].strip().split()
+    if not palavras:
+        seg["palavras"] = []
+        return
+    duracao = max(0.0, seg["fim"] - seg["inicio"])
+    pesos = [len(p) + 1 for p in palavras]
+    total = sum(pesos)
+    atual = seg["inicio"]
+    novas = []
+    for p, peso in zip(palavras, pesos):
+        fim = min(atual + duracao * peso / total, seg["fim"])
+        novas.append({"inicio": round(atual, 2), "fim": round(fim, 2),
+                      "palavra": " " + p})
+        atual = fim
+    novas[-1]["fim"] = seg["fim"]
+    seg["palavras"] = novas
 
 
 def criar_app() -> FastAPI:
@@ -496,6 +526,77 @@ def criar_app() -> FastAPI:
             cortes.remove(corte)
             salvar_json(caminho, cortes)
         return {"apagado": corte_id}
+
+    @app.get("/api/motivos")
+    def motivos():
+        """Passo 72: os motivos de descarte do servidor, para o painel de
+        decisão montar a lista sem repetir a fonte no cliente."""
+        return list(MOTIVOS_DESCARTE)
+
+    @app.patch("/api/videos/{nome}/falas/{indice}")
+    def editar_fala(nome: str, indice: int, corpo: CorpoFalas):
+        """Passo 72: corrige o texto de uma fala (mesma regra de
+        `salvar_texto` de `revisar.py`): se o texto mudou, as palavras do
+        segmento são recriadas com o tempo distribuído proporcionalmente e
+        `transcricao.json` é gravado."""
+        video, pasta = _video_ou_404(nome)
+        caminho = pasta / "transcricao.json"
+        if not caminho.exists():
+            raise HTTPException(status_code=404,
+                                detail="Este vídeo ainda não tem transcrição.")
+        with _TRAVA:
+            transcricao = ler_json(caminho)
+            segmentos = transcricao.get("segmentos", [])
+            if not 0 <= indice < len(segmentos):
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Índice {indice} fora da transcrição "
+                           f"({len(segmentos)} falas).")
+            seg = segmentos[indice]
+            novo_texto = corpo.texto.strip()
+            if novo_texto != seg["texto"].strip():
+                seg["texto"] = novo_texto
+                _redistribuir_palavras(seg)
+                salvar_json(caminho, transcricao)
+        return {"indice": indice, "segmento": seg}
+
+    @app.post("/api/videos/{nome}/gerar-textos")
+    def gerar_textos(nome: str, corte_id: int):
+        """Passo 72: a IA preenche título, descrição e tags do corte e grava
+        `clipes/corte_XXX.txt` (mesma regra de `gerar_textos` de
+        `revisar.py`). Cortes manuais não têm texto gerado."""
+        video, pasta = _video_ou_404(nome)
+        cortes, caminho = _cortes_ou_404(pasta)
+        corte = next((c for c in cortes if c.get("id") == corte_id), None)
+        if corte is None:
+            raise HTTPException(status_code=404,
+                                detail=f"Corte {corte_id} não encontrado.")
+        if corte.get("origem") == "manual":
+            raise HTTPException(
+                status_code=400,
+                detail="Cortes manuais não têm texto para gerar. "
+                       "Digite título, descrição e tags na mão.")
+        caminho_transcricao = pasta / "transcricao.json"
+        if not caminho_transcricao.exists():
+            raise HTTPException(status_code=404,
+                                detail="Este vídeo ainda não tem transcrição.")
+        transcricao = ler_json(caminho_transcricao)
+        with _TRAVA:
+            from clipador import textos
+            try:
+                resposta = textos.gerar_para_corte(corte, transcricao)
+            except ValueError as erro:
+                raise HTTPException(status_code=400, detail=f"Textos não gerados: {erro}")
+            except Exception as erro:  # Ollama fechado, modelo faltando etc.
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Textos não gerados (o Ollama está aberto?): {erro}")
+            corte["titulo"] = resposta.titulo
+            corte["descricao"] = resposta.descricao
+            corte["tags"] = list(resposta.tags)
+            salvar_json(caminho, cortes)
+            textos.salvar_txt(corte, pasta)
+        return corte
 
     return app
 
