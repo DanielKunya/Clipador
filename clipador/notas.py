@@ -17,6 +17,7 @@ import ollama
 from pydantic import BaseModel
 
 import config
+from clipador import samples as samples_mod
 from clipador.util import cli, ler_json, salvar_json
 
 PROMPT = """Você seleciona os melhores momentos de uma live para virar vídeo curto. Cada linha começa com o seu número: L1, L2, L3, ...
@@ -187,10 +188,15 @@ def executar(video: Path, pasta: Path) -> None:
 
     # Passo 14: acrescenta os exemplos do humor do usuário ao prompt, se existirem.
     # Passo 52: ignora a pasta do próprio vídeo que está sendo processado.
+    # Passo 65: antes deles, os exemplos da pasta `samples/` (o gosto ensinado
+    # com clipes prontos), até 8 de cada tipo e 3000 letras no total.
     prompt = PROMPT
+    de_samples = samples_mod.montar_exemplos()
+    if de_samples:
+        prompt = prompt + "\n" + de_samples
     exemplos = _exemplos_humor(pasta)
     if exemplos:
-        prompt = PROMPT + "\n" + exemplos
+        prompt = prompt + "\n" + exemplos
 
     candidatos = []
     blocos_falhados = 0

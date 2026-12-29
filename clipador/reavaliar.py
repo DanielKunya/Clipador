@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 import config
 from clipador import selecionar as selecionar_mod
+from clipador import samples as samples_mod
 from clipador.util import cli, ler_json, salvar_json
 
 PROMPT = """Você avalia trechos de um vídeo já selecionados por outro sistema.
@@ -102,6 +103,13 @@ def executar(video: Path, pasta: Path) -> None:
     caminho_eventos = pasta / "eventos.json"
     eventos = ler_json(caminho_eventos) if caminho_eventos.exists() else None
 
+    # Passo 65: os exemplos da pasta `samples/` entram no prompt do sistema
+    # (até 8 de cada tipo, os mais novos, 3000 letras no total).
+    prompt_sistema = PROMPT
+    de_samples = samples_mod.montar_exemplos()
+    if de_samples:
+        prompt_sistema = prompt_sistema + "\n\n" + de_samples
+
     melhores = _melhores(candidatos,
                          2 * selecionar_mod.limite_de_cortes(duracao))
 
@@ -131,7 +139,7 @@ def executar(video: Path, pasta: Path) -> None:
                 r = ollama.chat(
                     model=config.MODELO_IA,
                     messages=[
-                        {"role": "system", "content": PROMPT},
+                        {"role": "system", "content": prompt_sistema},
                         {"role": "user", "content": mensagem},
                     ],
                     format=Resposta.model_json_schema(),

@@ -1,5 +1,6 @@
-"""Passos 6, 9, 10, 13, 16, 17, 25, 26, 40, 48, 52, 55 e 56: roda as etapas de um
-vídeo (ou de uma pasta inteira) e retoma de onde parou usando `progresso.json`."""
+"""Passos 6, 9, 10, 13, 16, 17, 25, 26, 40, 48, 52, 55, 56 e 65: roda as etapas
+de um vídeo (ou de uma pasta inteira) e retoma de onde parou usando
+`progresso.json`."""
 
 import logging
 import os
@@ -367,6 +368,14 @@ def main() -> None:
         print(f"Limpeza concluída: {total} item(ns) apagado(s).")
         return
 
+    # Passo 65: samples novos (pasta `samples/`) viram exemplos em
+    # `dados/exemplos.json` antes do primeiro vídeo. Import local: `samples`
+    # usa ollama/pydantic, e `main` precisa importar sem eles no CI.
+    from clipador.samples import ha_samples_novos, processar_samples
+    samples_novos = ha_samples_novos()
+    if samples_novos:
+        print("Samples novos encontrados; processando antes dos vídeos.")
+
     # Passo 48: confere o Ollama antes da primeira etapa — uma vez só, mesmo em
     # lote; se der FALHA, sai com código 1 sem processar nada.
     if alvo.is_dir():
@@ -374,8 +383,11 @@ def main() -> None:
                   if v.suffix.lower() in EXTENSOES]
     else:
         pastas = [pasta_do_video(alvo)]
-    if any(_precisa_ollama(p, refazer) for p in pastas):
+    if samples_novos or any(_precisa_ollama(p, refazer) for p in pastas):
         _checar_ollama_ou_saia()
+
+    if samples_novos:
+        processar_samples()
 
     if alvo.is_dir():
         videos = sorted(v for v in alvo.iterdir() if v.suffix.lower() in EXTENSOES)
