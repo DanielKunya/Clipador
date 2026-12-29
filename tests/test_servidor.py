@@ -358,3 +358,18 @@ def test_onda_usa_o_cache_picos_json(cliente, tmp_path):
 
 def test_onda_sem_audio_devolve_404(cliente):
     assert cliente.get("/api/videos/teste.mp4/onda").status_code == 404
+
+
+# ---------------------------------------------------------------- Passo 68
+
+
+def test_pagina_e_assets_web_sao_servidos(cliente):
+    pagina = cliente.get("/")
+    assert pagina.status_code == 200
+    assert "estilo.css" in pagina.text and "app.js" in pagina.text
+    css = cliente.get("/web/estilo.css")
+    assert css.status_code == 200
+    js = cliente.get("/web/app.js")
+    assert js.status_code == 200
+    # innerHTML nunca é usado (regra do projeto).
+    assert "innerHTML" not in js.text

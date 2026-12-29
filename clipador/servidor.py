@@ -16,6 +16,7 @@ from pathlib import Path
 import main
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from clipador import audio
@@ -243,6 +244,9 @@ def criar_app() -> FastAPI:
     @app.get("/")
     def pagina():
         return FileResponse(PASTA_WEB / "index.html")
+
+    # Passo 68: app.js e estilo.css servidos da própria pasta web.
+    app.mount("/web", StaticFiles(directory=PASTA_WEB), name="web")
 
     @app.get("/api/videos")
     def videos():
