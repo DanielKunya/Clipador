@@ -1,7 +1,10 @@
 """Passo 66: servidor local (FastAPI) — vídeos, cortes, transcrição,
-corte manual e validações. Os testes rodam sem FFmpeg: a duração vem do
-`transcricao.json` de cada vídeo falso."""
+corte manual e validações. Passo 67: mídia com Range, proxy 720p e onda.
+Os testes rodam sem FFmpeg: a duração vem do `transcricao.json` de cada
+vídeo falso."""
 
+import json
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -241,3 +244,117 @@ def test_servidor_so_em_127001():
 
 def test_trava_e_um_lock():
     assert isinstance(servidor._TRAVA, type(threading.Lock()))
+
+
+# ---------------------------------------------------------------- Passo 67
+
+
+def _gravar_wav(caminho: Path, segundos: float = 1.0, taxa: int = 16000):
+    """Grava um WAV mudo na metade e no máximo na outra (para testar a onda)."""
+    import array
+    import wave
+    n = int(taxa * segundos)
+    metade = n // 2
+    amostras = array.array("h", bytes(2 * metade))
+    amostras.extend(array.array("h", [32767] * (n - metade)))
+    with wave.open(str(caminho), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(taxa)
+        wav.writeframes(amostras.tobytes())
+
+
+def test_midia_com_range_devolve_206(cliente, monkeypatch):
+    monkeypatch.setattr(servidor, "_codec_e_navegavel", lambda video: True)
+    resposta = cliente.get("/api/videos/teste.mp4/midia",
+                           headers={"Range": "bytes=0-4"})
+    assert resposta.status_code == 206
+    assert resposta.headers["content-range"] == "bytes 0-4/11"
+    assert resposta.content == b"video"
+
+
+def test_midia_serve_o_original_quando_codec_ok(cliente, monkeypatch):
+    monkeypatch.setattr(servidor, "_codec_e_navegavel", lambda video: True)
+    resposta = cliente.get("/api/videos/teste.mp4/midia")
+    assert resposta.status_code == 200
+    assert resposta.content == b"video falso"
+
+
+def test_midia_gera_proxy_720p_quando_codec_ruim(cliente, tmp_path, monkeypatch):
+    monkeypatch.setattr(servidor, "_codec_e_navegavel", lambda video: False)
+    monkeypatch.setattr(servidor.audio, "faixas_a_usar", lambda video: [0])
+    chamadas = []
+
+    def falso_ffmpeg(args, **kwargs):
+        chamadas.append(args)
+        Path(args[-1]).write_bytes(b"proxy falso")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(servidor.subprocess, "run", falso_ffmpeg)
+    resposta = cliente.get("/api/videos/teste.mp4/midia")
+    assert resposta.status_code == 200
+    assert resposta.content == b"proxy falso"
+    assert (tmp_path / "saida" / "teste" / "proxy.mp4").is_file()
+    args = chamadas[0]
+    assert "scale=-2:720" in args
+    # Passo 64: o mesmo filtro de áudio do audio.py.
+    assert "aresample=async=1:first_pts=0" in args
+    assert "libx264" in args and "aac" in args
+    # Gerado uma única vez: a próxima resposta usa o proxy salvo.
+    cliente.get("/api/videos/teste.mp4/midia")
+    assert len(chamadas) == 1
+
+
+def test_codec_check_aceita_h264_aac_em_mp4(monkeypatch):
+    info = {"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"},
+            "streams": [{"codec_type": "video", "codec_name": "h264"},
+                        {"codec_type": "audio", "codec_name": "aac"}]}
+
+    def falso_run(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, json.dumps(info), "")
+
+    monkeypatch.setattr(servidor.subprocess, "run", falso_run)
+    assert servidor._codec_e_navegavel(Path("videos/teste.mp4")) is True
+
+
+def test_codec_check_rejeita_mkv_e_hevc(monkeypatch):
+    cases = [
+        # MKV com H.264/AAC: o navegador não toca, precisa de proxy.
+        ({"format": {"format_name": "matroska,webm"},
+          "streams": [{"codec_type": "video", "codec_name": "h264"},
+                      {"codec_type": "audio", "codec_name": "aac"}]}, False),
+        # MP4 com HEVC: também precisa de proxy.
+        ({"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"},
+          "streams": [{"codec_type": "video", "codec_name": "hevc"},
+                      {"codec_type": "audio", "codec_name": "aac"}]}, False),
+    ]
+    for info, esperado in cases:
+        def falso_run(args, **kwargs):
+            return subprocess.CompletedProcess(args, 0, json.dumps(info), "")
+        monkeypatch.setattr(servidor.subprocess, "run", falso_run)
+        assert servidor._codec_e_navegavel(Path("videos/x.mp4")) is esperado
+
+
+def test_onda_um_pico_a_cada_01s(cliente, tmp_path):
+    _gravar_wav(tmp_path / "saida" / "teste" / "audio.wav")
+    resposta = cliente.get("/api/videos/teste.mp4/onda")
+    assert resposta.status_code == 200
+    picos = resposta.json()
+    assert len(picos) == 10  # 1 segundo / 0,1 s
+    assert picos[0] == 0.0
+    assert picos[-1] == 1.0
+    # Salvo em picos.json para as próximas vezes.
+    assert ler_json(tmp_path / "saida" / "teste" / "picos.json") == picos
+
+
+def test_onda_usa_o_cache_picos_json(cliente, tmp_path):
+    _gravar_wav(tmp_path / "saida" / "teste" / "audio.wav")
+    primeiro = cliente.get("/api/videos/teste.mp4/onda").json()
+    # Sem o audio.wav, só o cache responde — prova que não recalcula.
+    (tmp_path / "saida" / "teste" / "audio.wav").unlink()
+    segundo = cliente.get("/api/videos/teste.mp4/onda").json()
+    assert segundo == primeiro
+
+
+def test_onda_sem_audio_devolve_404(cliente):
+    assert cliente.get("/api/videos/teste.mp4/onda").status_code == 404

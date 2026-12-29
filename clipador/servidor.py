@@ -7,6 +7,7 @@ primeira mudança (tolerância de 0.05 s); mudar textos marca
 origem "manual", nota 10 e status "aprovado"; DELETE só apaga corte manual.
 Não muda a lógica do pipeline — só lê e grava os mesmos JSON."""
 
+import json
 import subprocess
 import threading
 from datetime import datetime
@@ -17,10 +18,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from clipador import audio
 from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salvar_json
 
 # Passo 66: um pedido por vez (escrita em cortes.json nunca concorre).
 _TRAVA = threading.Lock()
+# Passo 67: gerar o proxy uma única vez mesmo com pedidos concorrentes.
+_TRAVA_PROXY = threading.Lock()
 
 # Passo 44 (mesma tolerância de `revisar.py`): só mudou de verdade se a
 # diferença passar disso. Os tempos da tela vêm arredondados.
@@ -140,6 +144,98 @@ def _mudou_tempos(corte: dict, inicio: float, fim: float) -> bool:
             or abs(fim - corte["fim"]) > TOLERANCIA_TEMPO)
 
 
+def _codec_e_navegavel(video: Path) -> bool:
+    """Passo 67: H.264 com AAC dentro de MP4 o navegador toca nativo (com
+    Range, para pular). Qualquer outra combinação precisa de proxy. Se o
+    ffprobe não responder, assume que pode — sem ffmpeg não haveria proxy."""
+    try:
+        resultado = subprocess.run(
+            ["ffprobe", "-v", "error",
+             "-show_entries", "stream=codec_type,codec_name",
+             "-show_entries", "format=format_name",
+             "-of", "json", str(video)],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace",
+        )
+        info = json.loads(resultado.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+    formato = (info.get("format") or {}).get("format_name", "")
+    if "mp4" not in formato:
+        return False
+    video_codec = None
+    audio_codec = None
+    for stream in info.get("streams", []):
+        if stream.get("codec_type") == "video" and video_codec is None:
+            video_codec = stream.get("codec_name")
+        elif stream.get("codec_type") == "audio" and audio_codec is None:
+            audio_codec = stream.get("codec_name")
+    # Sem faixa de áudio também dá para servir (o player fica mudo).
+    return video_codec == "h264" and audio_codec in (None, "aac")
+
+
+def _gerar_proxy(video: Path, destino: Path) -> None:
+    """Passo 67: transcodifica para 720p H.264/AAC com o filtro de áudio do
+    Passo 64 (mesmas faixas e filtro de `audio.py`)."""
+    args = ["ffmpeg", "-y", "-i", str(video), "-vf", "scale=-2:720"]
+    faixas = audio.faixas_a_usar(video)
+    if len(faixas) == 1:
+        args += ["-map", f"0:a:{faixas[0]}",
+                 "-af", "aresample=async=1:first_pts=0"]
+    else:
+        entradas = "".join(f"[0:a:{i}]" for i in faixas)
+        filtro = (f"{entradas}amix=inputs={len(faixas)}:normalize=0,"
+                  f"aresample=async=1:first_pts=0,"
+                  f"loudnorm=I=-14:TP=-1.5:LRA=11[a]")
+        args += ["-filter_complex", filtro, "-map", "[a]"]
+    args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+             str(destino)]
+    subprocess.run(args, check=True)
+
+
+def _midia_para_serve(video: Path, pasta: Path) -> Path:
+    """Passo 67: escolhe o arquivo servido no player — o `proxy.mp4` 720p
+    quando o codec não é H.264/AAC em MP4 (gerado uma única vez) ou o próprio
+    vídeo. Se o proxy falhar, serve o original."""
+    proxy = pasta / "proxy.mp4"
+    if proxy.exists():
+        return proxy
+    if _codec_e_navegavel(video):
+        return video
+    with _TRAVA_PROXY:
+        if proxy.exists():
+            return proxy
+        tmp = pasta / "proxy.tmp.mp4"
+        try:
+            _gerar_proxy(video, tmp)
+            tmp.replace(proxy)
+        except (OSError, subprocess.SubprocessError) as erro:
+            print(f"Proxy não gerado ({erro}); servindo o vídeo original.")
+            tmp.unlink(missing_ok=True)
+            return video
+    return proxy
+
+
+def _picos_de_wav(caminho: Path) -> list[float]:
+    """Passo 67: um pico por janela de 0,1 s a partir do `audio.wav` (mono
+    16 kHz), normalizado entre 0 e 1."""
+    import wave
+
+    import numpy as np
+    with wave.open(str(caminho), "rb") as wav:
+        taxa = wav.getframerate()
+        dados = wav.readframes(wav.getnframes())
+    amostras = np.frombuffer(dados, dtype="<i2").astype(np.float32) / 32767.0
+    janela = max(1, round(taxa * 0.1))
+    janelas_completas = len(amostras) // janela
+    if not janelas_completas:
+        return []
+    quadros = amostras[: janelas_completas * janela].reshape(janelas_completas, janela)
+    picos = np.abs(quadros).max(axis=1)
+    return [round(float(p), 3) for p in picos]
+
+
 def criar_app() -> FastAPI:
     """Passo 66: monta o app FastAPI com as rotas da API."""
     app = FastAPI(title="Clipador")
@@ -193,6 +289,33 @@ def criar_app() -> FastAPI:
         if not caminho.exists():
             return {"duracao": None, "segmentos": []}
         return ler_json(caminho)
+
+    @app.get("/api/videos/{nome}/midia")
+    def midia(nome: str):
+        """Passo 67: o arquivo de vídeo para o `<video>` do navegador.
+        `FileResponse` responde a `Range` (status 206), então pular dentro
+        do vídeo funciona. Serve o proxy 720p quando o codec não é
+        H.264/AAC em MP4."""
+        video, pasta = _video_ou_404(nome)
+        caminho = _midia_para_serve(video, pasta)
+        return FileResponse(caminho, media_type="video/mp4")
+
+    @app.get("/api/videos/{nome}/onda")
+    def onda(nome: str):
+        """Passo 67: um pico a cada 0,1 s calculado do `audio.wav` e salvo
+        em `picos.json` (a segunda vez já vem do cache)."""
+        _video, pasta = _video_ou_404(nome)
+        caminho = pasta / "picos.json"
+        if caminho.exists():
+            return ler_json(caminho)
+        audio_wav = pasta / "audio.wav"
+        if not audio_wav.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Este vídeo ainda não tem audio.wav (etapa áudio).")
+        picos = _picos_de_wav(audio_wav)
+        salvar_json(caminho, picos)
+        return picos
 
     @app.patch("/api/videos/{nome}/cortes/{corte_id}")
     def atualizar_corte(nome: str, corte_id: int, corpo: CorpoPatch):
