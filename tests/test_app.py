@@ -232,15 +232,21 @@ def test_confirmar_encerrar_pede_confirmacao_so_com_processamento(monkeypatch):
 
 
 def test_encerrar_mata_processos_filhos_e_age_com_atraso(monkeypatch):
+    import os
     import types
     import clipador.app as app
 
-    chamados_taskkill = []
+    # Passo 61: os dois caminhos são simulados (taskkill e os.kill) e o teste
+    # verifica o que o sistema atual usa: taskkill no Windows, os.kill fora dele.
+    chamados = []  # cada item: ("taskkill", cmd) ou ("kill", pid)
     timers = []
     saidas = []
 
     def falso_run(cmd, **kwargs):
-        chamados_taskkill.append(cmd)
+        chamados.append(("taskkill", cmd))
+
+    def falso_kill(pid, sinal):
+        chamados.append(("kill", pid))
 
     class FalsoTimer:
         def __init__(self, intervalo, funcao):
@@ -250,6 +256,7 @@ def test_encerrar_mata_processos_filhos_e_age_com_atraso(monkeypatch):
             pass
 
     monkeypatch.setattr(app.subprocess, "run", falso_run)
+    monkeypatch.setattr(app.os, "kill", falso_kill)
     monkeypatch.setattr(app.threading, "Timer", FalsoTimer)
     monkeypatch.setattr(app.os, "_exit", lambda codigo: saidas.append(codigo))
     # Processamento em andamento + revisão aberta: os dois devem ser mortos.
@@ -263,11 +270,18 @@ def test_encerrar_mata_processos_filhos_e_age_com_atraso(monkeypatch):
         app._PROCESSANDO.discard("a.mp4")
         app._PROCESSANDO_PIDS.pop("a.mp4", None)
         app._REVISOES_ABERTAS.pop("b.mp4", None)
-    pids_mortos = sorted(int(cmd[2]) for cmd in chamados_taskkill)
-    assert pids_mortos == [111, 777]
-    for cmd in chamados_taskkill:
-        assert cmd[:2] == ["taskkill", "/PID"]
-        assert cmd[3:] == ["/T", "/F"]
+    if os.name == "nt":
+        # Windows: taskkill em cada pid, nenhum os.kill.
+        assert all(tipo == "taskkill" for tipo, _ in chamados)
+        pids_mortos = sorted(int(cmd[2]) for tipo, cmd in chamados)
+        assert pids_mortos == [111, 777]
+        for tipo, cmd in chamados:
+            assert cmd[:2] == ["taskkill", "/PID"]
+            assert cmd[3:] == ["/T", "/F"]
+    else:
+        # Outros sistemas: os.kill em cada pid, nenhum taskkill.
+        assert all(tipo == "kill" for tipo, _ in chamados)
+        assert sorted(pid for tipo, pid in chamados) == [111, 777]
     # Sai com 1 s de atraso (o lambda chama os._exit(0)).
     assert len(timers) == 1
     intervalo, funcao = timers[0]
