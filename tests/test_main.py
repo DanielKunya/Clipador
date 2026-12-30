@@ -75,3 +75,19 @@ def test_tudo_ok_nao_sai(monkeypatch):
     monkeypatch.setattr(diagnostico, "checar_modelo",
                         lambda: (diagnostico.OK, "modelo instalado"))
     main._checar_ollama_ou_saia()
+
+
+def test_refazer_notas_apaga_notas_parciais(tmp_path, monkeypatch):
+    # Passo 76: `--refazer notas` apaga notas_parciais.json para que todos os
+    # blocos sejam refeitos.
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "videos" / "v.mp4"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"video")
+    pasta = main.pasta_do_video(video)
+    (pasta / "notas_parciais.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(main, "_rodar_etapa", lambda etapa, v: None)
+
+    main.processar_video(video, refazer="notas")
+
+    assert not (pasta / "notas_parciais.json").exists()

@@ -191,3 +191,146 @@ def test_exemplos_humor_sem_categoria_usa_engracado(tmp_path, monkeypatch):
 
     assert "Exemplos de trechos engracado:" in texto
     assert "motivo-velho" in texto
+
+
+# --- Passo 76: notas parciais, 20% de falha e "bloco N de M" ----------------
+
+import json  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from clipador import notas as notas_mod  # noqa: E402
+from clipador.util import ler_json, salvar_json  # noqa: E402
+
+
+def _resposta_ok():
+    conteudo = json.dumps({"trechos": [
+        {"linha_inicio": 1, "linha_fim": 1, "nota": 8,
+         "motivo": "zoeira", "categoria": "engracado"},
+    ]})
+    return SimpleNamespace(message=SimpleNamespace(content=conteudo))
+
+
+def _fake_ollama(monkeypatch, falhar_em=None):
+    """Troca `ollama.chat` por um fake; devolve a lista de conteúdos recebidos.
+    `falhar_em`: se o bloco contiver essa substring, o chat levanta erro."""
+    chamadas = []
+
+    def chat(**kwargs):
+        conteudo = kwargs["messages"][-1]["content"]
+        chamadas.append(conteudo)
+        if falhar_em is not None and falhar_em in conteudo:
+            raise RuntimeError("IA fora do ar")
+        return _resposta_ok()
+
+    monkeypatch.setattr(notas_mod.ollama, "chat", chat)
+    return chamadas
+
+
+def _pasta_com_transcricao(tmp_path, duracao, segmentos):
+    pasta = tmp_path / "saida" / "v"
+    pasta.mkdir(parents=True)
+    salvar_json(pasta / "transcricao.json",
+                {"duracao": duracao, "segmentos": segmentos})
+    return pasta
+
+
+def test_parciais_salvos_bloco_a_bloco_e_imprime_bloco_de_total(
+        tmp_path, monkeypatch, capsys):
+    # Passo 76: cada bloco pronto vai para notas_parciais.json e o progresso
+    # aparece como "bloco N de M".
+    monkeypatch.chdir(tmp_path)
+    pasta = _pasta_com_transcricao(
+        tmp_path, 10.0, [{"inicio": 0.0, "fim": 10.0, "texto": "oi"}])
+    chamadas = _fake_ollama(monkeypatch)
+
+    notas_mod.executar(tmp_path / "video.mp4", pasta)
+
+    assert len(chamadas) == 1
+    assert "bloco 1 de 1" in capsys.readouterr().out
+    parciais = ler_json(pasta / "notas_parciais.json")
+    assert list(parciais.values()) == [
+        {"inicio": 0.0, "fim": 240.0, "falhou": False,
+         "trechos": [{"inicio": 0.0, "fim": 10.0, "nota": 8,
+                      "motivo": "zoeira", "categoria": "engracado"}]}]
+    # candidatos.json continua no formato antigo.
+    assert ler_json(pasta / "candidatos.json") == [
+        {"inicio": 0.0, "fim": 10.0, "nota": 8,
+         "motivo": "zoeira", "categoria": "engracado"}]
+
+
+def test_executar_de_novo_pula_blocos_prontos(tmp_path, monkeypatch, capsys):
+    # Passo 76: segunda execução não chama a IA para bloco pronto.
+    monkeypatch.chdir(tmp_path)
+    pasta = _pasta_com_transcricao(
+        tmp_path, 10.0, [{"inicio": 0.0, "fim": 10.0, "texto": "oi"}])
+    _fake_ollama(monkeypatch)
+    notas_mod.executar(tmp_path / "video.mp4", pasta)
+    capsys.readouterr()
+
+    chamadas = _fake_ollama(monkeypatch, falhar_em="qualquer")
+    notas_mod.executar(tmp_path / "video.mp4", pasta)
+
+    assert chamadas == []  # a IA nem foi chamada
+    assert "já está pronto" in capsys.readouterr().out
+
+
+def test_bloco_falhado_e_refito_na_proxima_execucao(tmp_path, monkeypatch):
+    # Passo 76: bloco falhado não é pulado — na execução seguinte é refito.
+    monkeypatch.chdir(tmp_path)
+    # Blocos: (0, 240) e (210, 280). O primeiro só tem "primeira", o segundo
+    # só tem "segunda".
+    pasta = _pasta_com_transcricao(tmp_path, 280.0, [
+        {"inicio": 0.0, "fim": 10.0, "texto": "primeira"},
+        {"inicio": 250.0, "fim": 260.0, "texto": "segunda"},
+    ])
+    video = tmp_path / "video.mp4"
+
+    # 1 de 2 blocos falha = 50% > 20% → a etapa derruba.
+    _fake_ollama(monkeypatch, falhar_em="primeira")
+    with pytest.raises(SystemExit):
+        notas_mod.executar(video, pasta)
+    parciais = ler_json(pasta / "notas_parciais.json")
+    assert parciais["0.0"]["falhou"] is True
+    assert parciais["210.0"]["falhou"] is False
+    assert len(ler_json(pasta / "candidatos.json")) == 1
+
+    # Segunda execução: só o bloco falhado é refeito.
+    chamadas = _fake_ollama(monkeypatch)
+    notas_mod.executar(video, pasta)
+    assert len(chamadas) == 1
+    parciais = ler_json(pasta / "notas_parciais.json")
+    assert parciais["0.0"]["falhou"] is False
+    assert len(ler_json(pasta / "candidatos.json")) == 2
+
+
+def test_falha_abaixo_de_20_porcento_so_avisa(tmp_path, monkeypatch, capsys):
+    # Passo 76: 1 de 10 blocos falhou (10% ≤ 20%) → AVISO com os horários,
+    # sem SystemExit.
+    monkeypatch.chdir(tmp_path)
+    # 2000 s / passo 210 s → 10 blocos; só o primeiro tem fala.
+    pasta = _pasta_com_transcricao(
+        tmp_path, 2000.0, [{"inicio": 0.0, "fim": 10.0, "texto": "oi"}])
+    _fake_ollama(monkeypatch, falhar_em="oi")
+
+    notas_mod.executar(tmp_path / "video.mp4", pasta)  # não levanta
+
+    saida = capsys.readouterr().out
+    assert "AVISO: 1 de 10 blocos falharam" in saida
+    assert "horários perdidos: 0s-240s" in saida
+    assert ler_json(pasta / "candidatos.json") == []
+
+
+def test_falha_acima_de_20_porcento_derruba_a_etapa(tmp_path, monkeypatch,
+                                                    capsys):
+    # Passo 76: 1 de 3 blocos falhou (33% > 20%) → SystemExit.
+    monkeypatch.chdir(tmp_path)
+    # 500 s → blocos (0,240), (210,450), (420,500).
+    pasta = _pasta_com_transcricao(
+        tmp_path, 500.0, [{"inicio": 0.0, "fim": 10.0, "texto": "oi"}])
+    _fake_ollama(monkeypatch, falhar_em="oi")
+
+    with pytest.raises(SystemExit) as saida:
+        notas_mod.executar(tmp_path / "video.mp4", pasta)
+
+    assert "mais de 20%" in str(saida.value)
+    assert "0s-240s" in str(saida.value)

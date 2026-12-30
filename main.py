@@ -28,6 +28,9 @@ CACHES = {
     "audio": "audio.wav",
     "transcrever": "transcricao.json",
     "eventos": "eventos.json",
+    # Passo 76: as notas parciais são apagadas no `--refazer notas` para que
+    # todos os blocos sejam refeitos (o candidatos.json é reescrito de todo modo).
+    "notas": "notas_parciais.json",
 }
 EXTENSOES = {".mp4", ".mkv", ".mov"}
 # Passo 48: etapas que usam a IA (Ollama). Se falta alguma delas, o Ollama é

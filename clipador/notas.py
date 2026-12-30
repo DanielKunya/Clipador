@@ -8,7 +8,13 @@ Passo 35: entra no bloco todo segmento que CRUZA a borda (`seg.fim >
 bloco_inicio` e `seg.inicio < bloco_fim`) e os trechos são validados pelos
 limites das linhas enviadas, não pelos limites do bloco.
 
-Passo 50: cada candidato ganha a `categoria` ("engracado" ou "interessante")."""
+Passo 50: cada candidato ganha a `categoria` ("engracado" ou "interessante").
+
+Passo 76: cada bloco pronto é gravado em `notas_parciais.json` assim que
+termina; ao rodar de novo, os prontos são pulados e os falhados são refitos.
+A etapa só falha (SystemExit) se MAIS DE 20% dos blocos falharem; abaixo
+disso, só avisa com os horários perdidos. `--refazer notas` apaga o arquivo
+(deleta o cache em `main.CACHES`)."""
 
 from pathlib import Path
 from typing import Literal
@@ -181,6 +187,25 @@ def _exemplos_humor(pasta_atual: Path | None = None) -> str:
     return "\n".join(partes)
 
 
+def _carregar_parciais(caminho: Path) -> dict:
+    """Passo 76: lê `notas_parciais.json`; arquivo ausente ou corrompido vira {}."""
+    if not caminho.exists():
+        return {}
+    try:
+        dados = ler_json(caminho)
+    except (OSError, ValueError) as erro:
+        print(f"AVISO: não consegui ler {caminho}: {erro}")
+        return {}
+    return dados if isinstance(dados, dict) else {}
+
+
+def _float_ou_zero(chave: str) -> float:
+    try:
+        return float(chave)
+    except ValueError:
+        return 0.0
+
+
 def executar(video: Path, pasta: Path) -> None:
     transcricao = ler_json(pasta / "transcricao.json")
     caminho_eventos = pasta / "eventos.json"
@@ -198,12 +223,27 @@ def executar(video: Path, pasta: Path) -> None:
     if exemplos:
         prompt = prompt + "\n" + exemplos
 
-    candidatos = []
-    blocos_falhados = 0
-    for bloco_inicio, bloco_fim in _montar_blocos(transcricao["duracao"]):
+    # Passo 76: blocos já prontos ficam em `notas_parciais.json`; ao rodar de
+    # novo, os prontos são pulados e os falhados são refitos.
+    caminho_parciais = pasta / "notas_parciais.json"
+    parciais = _carregar_parciais(caminho_parciais)
+
+    blocos = _montar_blocos(transcricao["duracao"])
+    total = len(blocos)
+    for numero, (bloco_inicio, bloco_fim) in enumerate(blocos, start=1):
+        # Passo 76: imprime "bloco 12 de 100".
+        chave = str(bloco_inicio)
+        if chave in parciais and not parciais[chave].get("falhou"):
+            print(f"bloco {numero} de {total} já está pronto — pulando")
+            continue
+        print(f"bloco {numero} de {total}")
         linhas, times = _linhas_do_bloco(transcricao, eventos, bloco_inicio, bloco_fim)
         if not linhas:
-            continue  # bloco sem fala
+            # Bloco sem fala: também fica registrado como pronto.
+            parciais[chave] = {"inicio": bloco_inicio, "fim": bloco_fim,
+                               "falhou": False, "trechos": []}
+            salvar_json(caminho_parciais, parciais)
+            continue
         bloco = "\n".join(linhas)
 
         resposta = None
@@ -225,11 +265,16 @@ def executar(video: Path, pasta: Path) -> None:
                 print(f"Bloco {bloco_inicio:.0f}s: tentativa {tentativa + 1} falhou: {erro}")
 
         if resposta is None:
-            # Passo 25: conta o bloco falhado para avisar no fim.
-            blocos_falhados += 1
-            print(f"AVISO: pulando bloco {bloco_inicio:.0f}s-{bloco_fim:.0f}s (resposta inválida).")
+            # Passo 25/76: bloco falhado fica marcado; na próxima execução é
+            # refito, e no fim só derruba a etapa se passarem de 20%.
+            parciais[chave] = {"inicio": bloco_inicio, "fim": bloco_fim,
+                               "falhou": True, "trechos": []}
+            salvar_json(caminho_parciais, parciais)
+            print(f"AVISO: bloco {bloco_inicio:.0f}s-{bloco_fim:.0f}s falhou "
+                  f"(resposta inválida).")
             continue
 
+        trechos = []
         for trecho in resposta.trechos:
             # Passo 30: converte as linhas escolhidas para segundos; descarta
             # números fora do intervalo.
@@ -244,12 +289,29 @@ def executar(video: Path, pasta: Path) -> None:
             if _validar(inicio, fim, trecho.nota, times[0][0], times[-1][1]):
                 # Passo 30: o formato de candidatos.json NÃO muda.
                 # Passo 50: categoria acompanha o candidato.
-                candidatos.append({"inicio": inicio, "fim": fim,
-                                   "nota": trecho.nota, "motivo": trecho.motivo,
-                                   "categoria": trecho.categoria})
+                trechos.append({"inicio": inicio, "fim": fim,
+                                "nota": trecho.nota, "motivo": trecho.motivo,
+                                "categoria": trecho.categoria})
             else:
                 print(f"Trecho inválido descartado: {trecho.model_dump()} "
                       f"(convertido para {inicio:.1f}-{fim:.1f})")
+        # Passo 76: grava o bloco assim que termina.
+        parciais[chave] = {"inicio": bloco_inicio, "fim": bloco_fim,
+                           "falhou": False, "trechos": trechos}
+        salvar_json(caminho_parciais, parciais)
+
+    # Passo 76: junta os blocos na ordem do vídeo (chaves = inícios em segundos).
+    candidatos = []
+    falhados = []
+    for numero, (bloco_inicio, bloco_fim) in enumerate(blocos, start=1):
+        item = parciais.get(str(bloco_inicio))
+        if item is None:
+            continue  # não deveria acontecer: todo bloco foi gravado acima
+        if item.get("falhou"):
+            falhados.append((item.get("inicio", bloco_inicio),
+                             item.get("fim", bloco_fim)))
+            continue
+        candidatos.extend(item.get("trechos", []))
 
     salvar_json(pasta / "candidatos.json", candidatos)
     print(f"Candidatos salvos: {pasta / 'candidatos.json'} ({len(candidatos)})")
@@ -260,9 +322,15 @@ def executar(video: Path, pasta: Path) -> None:
     except Exception:
         pass
 
-    # Passo 25: se algum bloco falhou, termina com erro para a etapa não parecer sucesso.
-    if blocos_falhados:
-        raise SystemExit(f"{blocos_falhados} blocos falharam")
+    # Passo 76: a etapa só FALHA se mais de 20% dos blocos falharem; abaixo
+    # disso, apenas avisa com os horários perdidos.
+    if falhados:
+        horarios = ", ".join(f"{i:.0f}s-{f:.0f}s" for i, f in falhados)
+        if total and len(falhados) / total > 0.20:
+            raise SystemExit(f"{len(falhados)} de {total} blocos falharam "
+                             f"(mais de 20%): {horarios}")
+        print(f"AVISO: {len(falhados)} de {total} blocos falharam — "
+              f"horários perdidos: {horarios}")
 
 
 if __name__ == "__main__":
