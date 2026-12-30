@@ -1,439 +1,277 @@
-/* Passo 68: tema escuro, três colunas e linha do tempo embaixo. */
+/* Passo 78: cores e estrutura das duas telas.
+   Fundo #1e1e22, barra #16171c, caixas #474d59, texto branco, Fechar #6b2f30.
+   Nenhuma tela tem barra de rolagem geral: o corpo ocupa a altura toda e só
+   as áreas internas (log, listas) é que rolam, quando precisarem. */
 
 :root {
-  color-scheme: dark;
-  --fundo: #14161a;
-  --fundo-2: #1e2126;
-  --borda: #2c3138;
-  --texto: #e8e8e8;
-  --texto-2: #9aa0a6;
-  --cinza: #9aa0a6;    /* pendente */
-  --verde: #4caf50;    /* aprovado */
-  --vermelho: #e53935; /* descartado */
-  --amarelo: #ffd54f;
+  --fundo: #1e1e22;
+  --barra: #16171c;
+  --caixa: #474d59;
+  --texto: #ffffff;
+  --fechar: #6b2f30;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
 
+html,
 body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
   background: var(--fundo);
   color: var(--texto);
-  font-family: system-ui, sans-serif;
-  margin: 0;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-/* --- topo --- */
-#topo {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--borda);
-}
-#topo h1 { font-size: 18px; margin: 0; }
-#status-servidor { color: var(--texto-2); font-size: 13px; }
-/* Passo 75: botão "Encerrar" no topo — destaque em vermelho. */
-#btn-encerrar {
-  margin-left: auto;
-  background: var(--fundo);
-  color: var(--vermelho);
-  border: 1px solid var(--vermelho);
-  border-radius: 6px;
-  padding: 4px 12px;
-  font-size: 13px;
-  cursor: pointer;
-}
-#btn-encerrar:hover { background: #262a31; }
-
-/* --- três colunas --- */
-#colunas {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 250px 1fr 360px;
-  gap: 12px;
-  padding: 12px;
-}
-
-#coluna-videos, #coluna-cortes {
-  background: var(--fundo-2);
-  border: 1px solid var(--borda);
-  border-radius: 8px;
-  padding: 10px;
-  overflow-y: auto;
-  min-height: 0;
-}
-#coluna-videos h2, #coluna-cortes h2 {
+  font-family: "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
-  margin: 0 0 10px;
-  color: var(--texto-2);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  overflow: hidden; /* sem barra de rolagem geral */
 }
 
-/* --- player e prévia vertical --- */
-#coluna-player {
+/* --- as duas telas: uma visível, a outra escondida --- */
+
+.tela {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  overflow-y: auto; /* Passo 72: painéis podem exigir rolagem. */
-}
-#area-player {
-  display: flex;
-  gap: 8px;
-  flex: 1;
-  min-height: 0;
-}
-#player {
-  flex: 1;
-  min-width: 0;
-  background: #000;
-  border: 1px solid var(--borda);
-  border-radius: 8px;
-}
-/* Passo 69: canvas 9:16 ao lado do player, na altura disponível. */
-#previa {
-  aspect-ratio: 9 / 16;
-  height: 100%;
-  width: auto;
-  background: #000;
-  border: 1px solid var(--borda);
-  border-radius: 8px;
-}
-#info-video {
-  color: var(--texto-2);
-  font-size: 13px;
-  min-height: 18px;
+  width: 100vw;
+  height: 100vh;
 }
 
-/* --- lista de vídeos --- */
-#lista-videos, #lista-cortes { list-style: none; margin: 0; padding: 0; }
-#lista-videos li {
-  padding: 8px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  margin-bottom: 4px;
-  border: 1px solid transparent;
-}
-#lista-videos li:hover { background: #262a31; }
-#lista-videos li.selecionado { border-color: var(--amarelo); background: #262a31; }
-#lista-videos li b { display: block; font-size: 13px; word-break: break-all; }
-#lista-videos li span { color: var(--texto-2); font-size: 12px; }
-
-/* --- Passo 73: botão Processar e painel de processamento --------------- */
-#btn-processar {
-  width: 100%;
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--amarelo);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 13px;
-  cursor: pointer;
-  margin-bottom: 8px;
-}
-#btn-processar:hover { background: #262a31; }
-#btn-processar:disabled {
-  border-color: var(--borda);
-  color: var(--texto-2);
-  cursor: default;
-}
-#painel-processamento {
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-#texto-processamento { color: var(--texto-2); }
-#detalhes-processamento summary {
-  cursor: pointer;
-  color: var(--texto-2);
-  margin-top: 4px;
-}
-#log-processamento {
-  background: var(--fundo);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 6px;
-  margin: 6px 0 0;
-  max-height: 220px;
-  overflow-y: auto;
-  font-size: 11px;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: var(--texto-2);
+.tela[hidden] {
+  display: none;
 }
 
-/* --- Passo 74: botão Exportar e painel de exportação -------------------- */
-#btn-exportar {
-  width: 100%;
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--amarelo);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 13px;
-  cursor: pointer;
-  margin-bottom: 8px;
-}
-#btn-exportar:hover { background: #262a31; }
-#btn-exportar:disabled {
-  border-color: var(--borda);
-  color: var(--texto-2);
-  cursor: default;
-}
-#painel-exportacao {
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-#texto-exportacao { color: var(--texto-2); }
-#erros-exportacao {
-  list-style: none;
-  margin: 4px 0;
-  padding: 0;
-  color: #e57373;
-  max-height: 140px;
-  overflow-y: auto;
-}
-#erros-exportacao li {
-  word-break: break-word;
-  margin-bottom: 2px;
-}
-#btn-abrir-pasta {
-  width: 100%;
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-#btn-abrir-pasta:hover { background: #262a31; }
+/* --- barra de cima (título + Fechar) --- */
 
-/* --- filtros --- */
-#filtros {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 10px;
-  flex-wrap: wrap;
-}
-#filtros label {
-  font-size: 12px;
-  color: var(--texto-2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-#filtros select {
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 4px 6px;
-  font-size: 12px;
-}
-
-#contador-pendentes { color: var(--amarelo); font-weight: normal; }
-
-/* --- lista de cortes --- */
-#lista-cortes li {
-  padding: 8px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  margin-bottom: 6px;
-  background: var(--fundo);
-  border: 1px solid var(--borda);
-  border-left-width: 4px; /* cor do estado */
-}
-#lista-cortes li:hover { background: #262a31; }
-#lista-cortes li.selecionado { border-color: var(--amarelo); border-left-color: inherit; }
-#lista-cortes li.estado-pendente { border-left-color: var(--cinza); }
-#lista-cortes li.estado-aprovado { border-left-color: var(--verde); }
-#lista-cortes li.estado-descartado { border-left-color: var(--vermelho); }
-
-#lista-cortes .titulo { font-size: 13px; font-weight: 600; display: block; }
-#lista-cortes .detalhe {
-  color: var(--texto-2);
-  font-size: 12px;
-  display: block;
-  margin-top: 2px;
-}
-#lista-cortes .estado {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-#lista-cortes .estado.pendente { color: var(--cinza); }
-#lista-cortes .estado.aprovado { color: var(--verde); }
-#lista-cortes .estado.descartado { color: var(--vermelho); }
-
-/* --- linha do tempo embaixo --- */
-/* Passo 71: três linhas — barra de botões, linha ampliada e VOD inteiro. */
-#linha-do-tempo {
-  height: 220px;
-  border-top: 1px solid var(--borda);
-  background: var(--fundo-2);
-  display: grid;
-  grid-template-rows: 30px 1fr 44px;
-}
-#barra-linha {
+.barra {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 10px;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--barra);
+  padding: 10px 14px;
 }
-#barra-linha button {
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 3px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-#barra-linha button:hover { background: #262a31; }
-#barra-linha button.ativo { border-color: var(--verde); color: var(--verde); }
-#aviso { color: var(--amarelo); font-size: 12px; }
-#timeline-zoom, #timeline-vod {
-  width: 100%;
-  height: 100%;
-  display: block;
-  cursor: pointer;
-  min-height: 0;
-}
-/* Passo 71: no modo "Novo clipe" o cursor indica arrasto de criação. */
-#timeline-zoom.novo-clipe { cursor: crosshair; }
 
-/* --- Passo 72: painéis de decisão, textos e falas ---------------------- */
-#painel-decisao, #painel-textos {
-  background: var(--fundo-2);
-  border: 1px solid var(--borda);
-  border-radius: 8px;
-  padding: 8px 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-#painel-decisao button, #painel-textos button, #barra-falas button {
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-#painel-decisao button:hover, #painel-textos button:hover,
-#barra-falas button:hover { background: #262a31; }
-#btn-aprovar { border-color: var(--verde); color: var(--verde); }
-#btn-descartar { border-color: var(--vermelho); color: var(--vermelho); }
-#painel-decisao label, #painel-textos label {
-  font-size: 12px;
-  color: var(--texto-2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-#painel-decisao select {
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 4px 6px;
-  font-size: 12px;
-}
-#motivo-outro {
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 4px 6px;
-  font-size: 12px;
-  flex: 1;
-  min-width: 120px;
-}
-/* Painel de textos: título e tags em linha, descrição em coluna cheia. */
-#painel-textos { align-items: flex-end; }
-#painel-textos label:has(#campo-titulo),
-#painel-textos label:has(#campo-tags) { flex: 1; }
-#painel-textos label:has(#campo-descricao) { flex: 1 1 100%; }
-#painel-textos input, #painel-textos textarea {
-  background: var(--fundo);
-  color: var(--texto);
-  border: 1px solid var(--borda);
-  border-radius: 6px;
-  padding: 4px 6px;
-  font-size: 12px;
-  font-family: inherit;
-  resize: vertical;
-}
-#botoes-textos { display: flex; gap: 8px; }
-/* Área de falas: cabeçalho fixo, lista com rolagem própria. */
-#area-falas {
-  display: flex;
-  flex-direction: column;
-  min-height: 110px;
-  max-height: 200px;
-  background: var(--fundo-2);
-  border: 1px solid var(--borda);
-  border-radius: 8px;
-  padding: 8px 10px;
-}
-#barra-falas {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-#barra-falas h3 {
-  font-size: 12px;
-  margin: 0;
-  color: var(--texto-2);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  flex: 1;
-}
-#lista-falas {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  min-height: 0;
-  flex: 1;
-}
-#lista-falas li {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 4px 6px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 12px;
-}
-#lista-falas li:hover { background: #262a31; }
-#lista-falas li.selecionado { border: 1px solid var(--amarelo); padding: 3px 5px; }
-#lista-falas .hora {
-  color: var(--texto-2);
-  font-variant-numeric: tabular-nums;
+.titulo-app,
+.titulo-video {
+  font-size: 17px;
+  font-weight: 600;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-#lista-falas input {
-  background: var(--fundo);
+
+.botao-fechar {
+  flex: 0 0 auto;
+  background: var(--fechar);
   color: var(--texto);
-  border: 1px solid var(--amarelo);
-  border-radius: 4px;
-  padding: 2px 4px;
-  font-size: 12px;
-  flex: 1;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 20px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.botao-fechar:hover {
+  filter: brightness(1.2);
+}
+
+/* --- caixas de texto genéricas --- */
+
+.campo {
+  background: var(--caixa);
+  color: var(--texto);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.campo::placeholder {
+  color: #c9ccd4;
+}
+
+.campo:focus {
+  outline: 1px solid #8a90a0;
+}
+
+.rotulo-secao {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+/* ===================== Tela de processamento ===================== */
+
+.linha-arquivo {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 0;
+}
+
+.rotulo-campo {
+  font-weight: 600;
+}
+
+.campo-arquivo {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.corpo-processamento {
+  flex: 1 1 auto;
+  min-height: 0; /* deixa o conteúdo rolar por dentro, não a tela */
+  display: flex;
+  gap: 14px;
+  padding: 12px 14px 14px;
+}
+
+.bloco-log {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.log {
+  flex: 1 1 auto;
+  margin: 0;
+  background: var(--caixa);
+  border-radius: 6px;
+  padding: 10px;
+  overflow-y: auto; /* rolagem só dentro do log */
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+}
+
+.bloco-etapas {
+  flex: 0 0 340px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lista-etapas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lista-etapas li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--caixa);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+/* ========================= Tela do editor ========================= */
+
+.corpo-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.coluna-esquerda {
+  flex: 0 0 200px; /* Passo 81: lista de clipes */
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--barra);
+  padding: 8px;
+}
+
+.coluna-central {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.area-video {
+  flex: 1 1 auto;
+  min-height: 320px; /* Passo 81: mínimo de 320px em 1280x800 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.video {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.area-campos {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.linha-descricao-tags {
+  display: flex;
+  gap: 6px;
+}
+
+.linha-descricao-tags .campo {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.area-falas {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.coluna-direita {
+  flex: 0 0 260px; /* Passo 81: painel de decisão */
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--barra);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.campo-motivo {
+  resize: none;
+}
+
+.botao {
+  background: var(--caixa);
+  color: var(--texto);
+  border: none;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.botao:hover {
+  filter: brightness(1.2);
+}
+
+.linha-do-tempo {
+  flex: 0 0 130px; /* Passo 81/82: linha do tempo embaixo */
+  background: var(--barra);
 }

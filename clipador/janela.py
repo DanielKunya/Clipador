@@ -90,7 +90,9 @@ def abrir_janela() -> None:
         _abrir_no_navegador(url, server, thread)
         return
     try:
-        webview.create_window("Clipador", url, width=1280, height=800)
+        # Passo 78: a janela abre maximizada (parâmetro do pywebview 5+).
+        webview.create_window("Clipador", url, width=1280, height=800,
+                              maximized=True)
         webview.start()
     except Exception:
         # pywebview falhou (WebView2 ausente etc.): abre no navegador.

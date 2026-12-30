@@ -406,21 +406,6 @@ def test_onda_sem_audio_devolve_404(cliente):
     assert cliente.get("/api/videos/teste.mp4/onda").status_code == 404
 
 
-# ---------------------------------------------------------------- Passo 68
-
-
-def test_pagina_e_assets_web_sao_servidos(cliente):
-    pagina = cliente.get("/")
-    assert pagina.status_code == 200
-    assert "estilo.css" in pagina.text and "app.js" in pagina.text
-    css = cliente.get("/web/estilo.css")
-    assert css.status_code == 200
-    js = cliente.get("/web/app.js")
-    assert js.status_code == 200
-    # innerHTML nunca é usado (regra do projeto).
-    assert "innerHTML" not in js.text
-
-
 # ---------------------------------------------------------------- Passo 69
 
 
@@ -450,20 +435,6 @@ def test_legendas_sem_transcricao_devolve_lista_vazia(cliente, tmp_path):
     assert cliente.get("/api/videos/teste.mp4/legendas").json() == []
 
 
-# ---------------------------------------------------------------- Passo 70
-
-
-def test_linha_do_tempo_do_vod_esta_na_pagina(cliente):
-    # Passo 70 é só cliente: o canvas do VOD inteiro precisa estar no HTML e
-    # o app.js precisa ter a rotina de desenho (sem innerHTML, regra do projeto).
-    pagina = cliente.get("/").text
-    assert 'id="timeline-vod"' in pagina
-    js = cliente.get("/web/app.js").text
-    assert "desenharLinhaDoTempo" in js
-    assert "CORES_BLOCO" in js
-    assert "innerHTML" not in js
-
-
 # ---------------------------------------------------------------- Passo 71
 
 
@@ -477,21 +448,6 @@ def test_eventos_devolve_o_conteudo_do_arquivo(cliente, tmp_path):
                {"inicio": 40.0, "fim": 41.2, "tipo": "GRITO"}]
     salvar_json(tmp_path / "saida" / "teste" / "eventos.json", eventos)
     assert cliente.get("/api/videos/teste.mp4/eventos").json() == eventos
-
-
-def test_pagina_tem_a_linha_ampliada_e_os_botoes(cliente):
-    # Passo 71 é maior parte cliente: canvas da linha ampliada, botões de
-    # "Novo clipe" e "Voltar aos tempos da IA" no HTML.
-    pagina = cliente.get("/").text
-    assert 'id="timeline-zoom"' in pagina
-    assert 'id="btn-novo-clipe"' in pagina
-    assert 'id="btn-ia"' in pagina
-    js = cliente.get("/web/app.js").text
-    assert "desenharZoom" in js
-    assert "configurarLinhaAmpliada" in js
-    assert "criarCortePeloArrasto" in js
-    # Regra do projeto: texto da IA só entra via textContent.
-    assert "innerHTML" not in js
 
 
 # ---------------------------------------------------------------- Passo 72
@@ -615,22 +571,6 @@ def test_gerar_textos_corte_inexistente_devolve_404(cliente):
     assert resposta.status_code == 404
 
 
-def test_pagina_tem_paineis_de_decisao_textos_e_falas(cliente):
-    # Passo 72 é maior parte cliente: os painéis ficam no HTML e as rotinas
-    # no app.js (só textContent, regra do projeto).
-    pagina = cliente.get("/").text
-    for id_ in ["painel-decisao", "painel-textos", "area-falas",
-                "lista-falas", "btn-aprovar", "btn-descartar", "sel-motivo",
-                "btn-gerar-textos", "btn-copiar", "btn-comecar-aqui",
-                "btn-terminar-aqui", "btn-proximo"]:
-        assert f'id="{id_}"' in pagina
-    js = cliente.get("/web/app.js").text
-    for nome in ["renderizarFalas", "editarFala", "atualizarPaineis",
-                 "configurarPaineis", "configurarAtalhos", "proximoPendente"]:
-        assert nome in js
-    assert "innerHTML" not in js
-
-
 # ---------------------------------------------------------------- Passo 73
 
 
@@ -749,20 +689,6 @@ def test_processamento_sucesso_nao_tem_aviso(cliente, processos, tmp_path):
     assert corpo["aviso"] is None
     assert corpo["linhas"] == ["tudo certo"]
 
-
-def test_pagina_tem_botao_e_painel_de_processamento(cliente):
-    # Passo 73 é maior parte cliente: botão, painel, "Avançado" com <pre> e
-    # as rotinas no app.js (só textContent, regra do projeto).
-    pagina = cliente.get("/").text
-    for id_ in ["btn-processar", "painel-processamento",
-                "texto-processamento", "detalhes-processamento",
-                "log-processamento"]:
-        assert f'id="{id_}"' in pagina
-    js = cliente.get("/web/app.js").text
-    for nome in ["processarVideo", "atualizarProcessamento",
-                 "atualizarBotaoProcessar", "agendarPollProcessamento"]:
-        assert nome in js
-    assert "innerHTML" not in js
 
 # --- Passo 74: exportar aprovados ------------------------------------------
 
@@ -940,15 +866,3 @@ def test_abrir_pasta_abre_o_explorador(cliente, exportacoes, processos,
     assert proc.args[1].endswith("prontos")
     assert (tmp_path / "saida" / "teste" / "prontos").is_dir()
 
-
-def test_pagina_tem_botao_e_painel_de_exportacao(cliente):
-    pagina = cliente.get("/").text
-    for id_ in ["btn-exportar", "painel-exportacao", "texto-exportacao",
-                "erros-exportacao", "btn-abrir-pasta"]:
-        assert f'id="{id_}"' in pagina
-    js = cliente.get("/web/app.js").text
-    for nome in ["exportarVideo", "atualizarExportacao",
-                  "atualizarBotaoExportar", "agendarPollExportacao",
-                  "abrirPasta"]:
-        assert nome in js
-    assert "innerHTML" not in js

@@ -1,140 +1,80 @@
 <!DOCTYPE html>
+<!-- Passo 78: interface nova do Clipador — duas telas na mesma página
+     (#tela-processamento e #tela-editor), só uma visível por vez.
+     HTML/CSS/JS puros, sem CDN; texto da IA ou do usuário só entra via
+     textContent ou value (regra do projeto). -->
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8">
-<title>Clipador</title>
-<!-- Passo 68: tema escuro, três colunas e linha do tempo embaixo. -->
-<link rel="stylesheet" href="/web/estilo.css">
+  <meta charset="utf-8">
+  <title>Clipador</title>
+  <link rel="stylesheet" href="/web/estilo.css">
 </head>
 <body>
-<header id="topo">
-  <h1>Clipador</h1>
-  <span id="status-servidor">carregando vídeos…</span>
-  <!-- Passo 75: botão "Encerrar" — pede ao servidor para matar a si mesmo
-       (e o pipeline em andamento); a janela do Clipador fecha junto. -->
-  <button id="btn-encerrar" type="button">Encerrar</button>
-</header>
 
-<main id="colunas">
-  <aside id="coluna-videos">
-    <h2>Vídeos</h2>
-    <!-- Passo 73: roda o pipeline do vídeo selecionado em segundo plano;
-         o painel mostra a etapa atual e, em "Avançado", o log completo. -->
-    <button id="btn-processar" type="button" disabled>Processar</button>
-    <div id="painel-processamento" hidden>
-      <span id="texto-processamento"></span>
-      <details id="detalhes-processamento">
-        <summary>Avançado</summary>
-        <pre id="log-processamento"></pre>
-      </details>
-    </div>
-    <!-- Passo 74: exporta os aprovados (corte + vertical com legenda + .txt)
-         para saida/<nome>/prontos/; barra "3 de 12", erros por clipe e botão
-         "Abrir pasta". -->
-    <button id="btn-exportar" type="button" disabled>Exportar aprovados</button>
-    <div id="painel-exportacao" hidden>
-      <span id="texto-exportacao"></span>
-      <ul id="erros-exportacao"></ul>
-      <button id="btn-abrir-pasta" type="button">Abrir pasta</button>
-    </div>
-    <ul id="lista-videos"></ul>
-  </aside>
+  <!-- ===================== Tela de processamento ===================== -->
+  <section id="tela-processamento" class="tela">
+    <header class="barra">
+      <span class="titulo-app">Clipador</span>
+      <button id="btn-fechar-processamento" class="botao-fechar" type="button">Fechar</button>
+    </header>
 
-  <section id="coluna-player">
-    <div id="area-player">
-      <video id="player" controls preload="metadata"></video>
-      <!-- Passo 69: prévia vertical 9:16 desenhada do MESMO <video>. -->
-      <canvas id="previa" width="540" height="960"></canvas>
+    <div class="linha-arquivo">
+      <label class="rotulo-campo" for="campo-arquivo">Arquivo</label>
+      <input id="campo-arquivo" class="campo campo-arquivo" type="text"
+             placeholder="Clique para escolher o arquivo de vídeo" readonly>
     </div>
-    <div id="info-video"></div>
-    <!-- Passo 72: painel de decisão — aprovar, descartar (com motivo),
-         tipo do corte e "Próximo pendente". -->
-    <div id="painel-decisao">
-      <button id="btn-aprovar" type="button">Aprovar</button>
-      <button id="btn-descartar" type="button">Descartar</button>
-      <label>Motivo
-        <select id="sel-motivo"></select>
-      </label>
-      <input id="motivo-outro" type="text"
-             placeholder="Descreva o motivo (outro)" hidden>
-      <label>Tipo
-        <select id="sel-tipo">
-          <option value="">sem tipo</option>
-          <option value="engracado">engraçado</option>
-          <option value="interessante">interessante</option>
-        </select>
-      </label>
-      <button id="btn-proximo" type="button">Próximo pendente</button>
-    </div>
-    <!-- Passo 72: painel de textos — título, descrição e tags salvam
-         sozinhos ao sair do campo; Copiar e Gerar textos (IA). -->
-    <div id="painel-textos">
-      <label>Título <input id="campo-titulo" type="text"></label>
-      <label>Descrição <textarea id="campo-descricao" rows="3"></textarea></label>
-      <label>Tags <input id="campo-tags" type="text"
-                         placeholder="separadas por vírgula"></label>
-      <div id="botoes-textos">
-        <button id="btn-copiar" type="button">Copiar</button>
-        <button id="btn-gerar-textos" type="button">Gerar textos</button>
+
+    <div class="corpo-processamento">
+      <div class="bloco-log">
+        <div class="rotulo-secao">Log</div>
+        <pre id="log-processamento" class="log"></pre>
       </div>
-    </div>
-    <!-- Passo 72: falas da transcrição — clicar leva o player até a fala;
-         "Começar aqui"/"Terminar aqui" ajustam o clipe; duplo clique
-         corrige o texto da fala. -->
-    <div id="area-falas">
-      <div id="barra-falas">
-        <h3>Falas</h3>
-        <button id="btn-comecar-aqui" type="button">Começar aqui</button>
-        <button id="btn-terminar-aqui" type="button">Terminar aqui</button>
+      <div class="bloco-etapas">
+        <ol id="lista-etapas" class="lista-etapas"></ol>
       </div>
-      <ul id="lista-falas"></ul>
     </div>
   </section>
 
-  <aside id="coluna-cortes">
-    <h2>Cortes <span id="contador-pendentes"></span></h2>
-    <div id="filtros">
-      <label>Estado
-        <select id="filtro-status">
-          <option value="todos">todos</option>
-          <option value="pendente">pendentes</option>
-          <option value="aprovado">aprovados</option>
-          <option value="descartado">descartados</option>
-        </select>
-      </label>
-      <label>Tipo
-        <select id="filtro-tipo">
-          <option value="todos">todos</option>
-          <option value="engracado">engraçado</option>
-          <option value="interessante">interessante</option>
-        </select>
-      </label>
-      <label>Ordenar
-        <select id="ordem">
-          <option value="horario">horário</option>
-          <option value="nota">nota</option>
-        </select>
-      </label>
+  <!-- ========================= Tela do editor ========================= -->
+  <section id="tela-editor" class="tela" hidden>
+    <header class="barra">
+      <span id="titulo-video" class="titulo-video"></span>
+      <button id="btn-fechar-editor" class="botao-fechar" type="button">Fechar</button>
+    </header>
+
+    <div class="corpo-editor">
+      <aside id="lista-clipes" class="coluna-esquerda"></aside>
+
+      <div class="coluna-central">
+        <div class="area-video">
+          <video id="video-editor" class="video" controls></video>
+        </div>
+        <div class="area-campos">
+          <input id="campo-titulo" class="campo" type="text" placeholder="Título do clipe">
+          <div class="linha-descricao-tags">
+            <input id="campo-descricao" class="campo" type="text" placeholder="Descrição">
+            <input id="campo-tags" class="campo" type="text" placeholder="Tags">
+          </div>
+          <div id="area-falas" class="area-falas"></div>
+        </div>
+      </div>
+
+      <aside class="coluna-direita">
+        <label class="marca"><input id="marca-engracado" type="checkbox"> Engraçado</label>
+        <label class="marca"><input id="marca-interessante" type="checkbox"> Interessante</label>
+        <button id="btn-aprovar" class="botao" type="button">Aprovar</button>
+        <button id="btn-desaprovar" class="botao" type="button">Desaprovar</button>
+        <label class="rotulo-secao" for="campo-motivo">Motivo:</label>
+        <textarea id="campo-motivo" class="campo campo-motivo" rows="4"></textarea>
+        <button id="btn-concluir" class="botao" type="button">Concluir</button>
+      </aside>
     </div>
-    <ul id="lista-cortes"></ul>
-  </aside>
-</main>
 
-<footer id="linha-do-tempo">
-  <!-- Passo 71: barra com "Novo clipe" e "Voltar aos tempos da IA" + avisos. -->
-  <div id="barra-linha">
-    <button id="btn-novo-clipe" type="button">Novo clipe</button>
-    <button id="btn-ia" type="button">Voltar aos tempos da IA</button>
-    <span id="aviso"></span>
-  </div>
-  <!-- Passo 71: linha ampliada — clipe selecionado com folga, forma de onda,
-       falas e marcas de RISADA/GRITO; arrastar borda/meio muda os tempos. -->
-  <canvas id="timeline-zoom"></canvas>
-  <!-- Passo 70: o VOD inteiro; cada corte é um bloco colorido pelo estado.
-       Clicar num bloco seleciona o clipe; clicar fora move o player. -->
-  <canvas id="timeline-vod"></canvas>
-</footer>
+    <div id="linha-do-tempo" class="linha-do-tempo"></div>
+  </section>
 
-<script src="/web/app.js"></script>
+  <script src="/web/comum.js"></script>
+  <script src="/web/processamento.js"></script>
+  <script src="/web/editor.js"></script>
 </body>
 </html>

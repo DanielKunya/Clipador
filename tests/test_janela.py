@@ -168,7 +168,7 @@ def _webview_falso(eventos, falha=None):
     mod = types.ModuleType("webview")
 
     def criar_janela(titulo, url, **kw):
-        eventos.append(("janela", titulo, url))
+        eventos.append(("janela", titulo, url, kw))
 
     def start(*args, **kw):
         eventos.append(("start",))
@@ -188,6 +188,8 @@ def test_abrir_janela_com_pywebview_abre_janela_e_matra_ao_fechar(monkeypatch):
     assert eventos[0][0] == "janela"
     assert eventos[0][1] == "Clipador"
     assert eventos[0][2].startswith("http://127.0.0.1:")
+    # Passo 78: a janela abre maximizada.
+    assert eventos[0][3].get("maximized") is True
     assert ("start",) in eventos
     # Janela fechada -> mata o pipeline e o processo sai com código 0.
     assert eventos[-2:] == [("matar",), ("exit", 0)]
