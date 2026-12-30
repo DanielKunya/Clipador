@@ -14,6 +14,7 @@ import ollama
 from pydantic import BaseModel
 
 import config
+from clipador import notas as notas_mod
 from clipador import selecionar as selecionar_mod
 from clipador import samples as samples_mod
 from clipador.util import cli, ler_json, salvar_json
@@ -105,10 +106,15 @@ def executar(video: Path, pasta: Path) -> None:
 
     # Passo 65: os exemplos da pasta `samples/` entram no prompt do sistema
     # (até 8 de cada tipo, os mais novos, 3000 letras no total).
+    # Passo 77: depois deles, os exemplos do humor do usuário (com o motivo
+    # escrito, as marcas e a mudança de duração), como em `notas`.
     prompt_sistema = PROMPT
     de_samples = samples_mod.montar_exemplos()
     if de_samples:
         prompt_sistema = prompt_sistema + "\n\n" + de_samples
+    exemplos_humor = notas_mod._exemplos_humor(pasta)
+    if exemplos_humor:
+        prompt_sistema = prompt_sistema + "\n\n" + exemplos_humor
 
     melhores = _melhores(candidatos,
                          2 * selecionar_mod.limite_de_cortes(duracao))

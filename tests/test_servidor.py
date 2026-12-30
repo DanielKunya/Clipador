@@ -157,10 +157,12 @@ def test_patch_descartar_com_outro_guarda_texto(cliente):
     assert corte["motivo_texto"] == "já vi esse jogo"
 
 
-def test_patch_descartar_sem_motivo_devolve_422(cliente):
+def test_patch_descartar_sem_motivo_e_permitido(cliente):
+    # Passo 77: descartar não exige mais motivo; a lista fixa foi removida.
     resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
                              json={"status": "descartado"})
-    assert resposta.status_code == 422
+    assert resposta.status_code == 200
+    assert resposta.json()["status"] == "descartado"
 
 
 def test_patch_categoria_invalida_devolve_422(cliente):
@@ -173,6 +175,49 @@ def test_patch_status_invalido_devolve_422(cliente):
     resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
                              json={"status": "talvez"})
     assert resposta.status_code == 422
+
+
+def test_patch_motivo_usuario_aprovar_e_descartar(cliente):
+    # Passo 77: motivo escrito vale para aprovar E para desaprovar; o `motivo`
+    # da IA nunca é sobrescrito.
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"status": "aprovado",
+                                   "motivo_usuario": "  muito engraçado  "})
+    assert resposta.status_code == 200
+    corte = resposta.json()
+    assert corte["motivo_usuario"] == "muito engraçado"
+    assert corte["motivo"] == "engraçado"
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"status": "descartado",
+                                   "motivo_usuario": "longo demais"})
+    assert resposta.json()["motivo_usuario"] == "longo demais"
+
+
+def test_patch_motivo_usuario_vazio_remove_o_campo(cliente):
+    cliente.patch("/api/videos/teste.mp4/cortes/1",
+                  json={"motivo_usuario": "algum motivo"})
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"motivo_usuario": "   "})
+    assert "motivo_usuario" not in resposta.json()
+
+
+def test_patch_marcas_salva_e_valida(cliente):
+    # Passo 77: marcas aceitam "engracado" e/ou "interessante".
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"marcas": ["engracado", "interessante"]})
+    assert resposta.status_code == 200
+    assert resposta.json()["marcas"] == ["engracado", "interessante"]
+    invalida = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"marcas": ["engracadinho"]})
+    assert invalida.status_code == 422
+
+
+def test_patch_marcas_lista_vazia_remove_o_campo(cliente):
+    cliente.patch("/api/videos/teste.mp4/cortes/1",
+                  json={"marcas": ["interessante"]})
+    resposta = cliente.patch("/api/videos/teste.mp4/cortes/1",
+                             json={"marcas": []})
+    assert "marcas" not in resposta.json()
 
 
 def test_patch_textos_marca_editados_e_grava_txt(cliente, tmp_path):
@@ -450,11 +495,6 @@ def test_pagina_tem_a_linha_ampliada_e_os_botoes(cliente):
 
 
 # ---------------------------------------------------------------- Passo 72
-
-
-def test_motivos_devolve_a_lista_do_servidor(cliente):
-    # O painel de decisão recebe os motivos do servidor (fonte única).
-    assert cliente.get("/api/motivos").json() == list(servidor.MOTIVOS_DESCARTE)
 
 
 def _transcricao_com_palavras(tmp_path):

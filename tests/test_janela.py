@@ -251,6 +251,8 @@ def test_iniciar_do_servidor_aceita_porta():
 
 def test_regras_compartilhadas_entre_as_telas():
     # O servidor e a revisão Gradio usam os mesmos objetos (mesma regra).
-    assert servidor.MOTIVOS_DESCARTE is regras.MOTIVOS_DESCARTE
+    # Passo 77: a lista fixa de motivos saiu do servidor (motivo livre via
+    # `motivo_usuario`); `regras.MOTIVOS_DESCARTE` fica só para `revisar.py`.
+    assert not hasattr(servidor, "MOTIVOS_DESCARTE")
     assert servidor._mudou_tempos is regras.mudou_tempos
     assert servidor._redistribuir_palavras is regras.redistribuir_palavras

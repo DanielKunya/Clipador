@@ -134,11 +134,68 @@ def _falas_de(corte: dict, transcricao: dict | None) -> str:
     return texto[:200]
 
 
+def _motivo_escrito(corte: dict) -> str:
+    """Passo 77: o motivo que o usuário escreveu (texto livre em
+    `motivo_usuario`). Cortes antigos com `motivo_descarte`/`motivo_texto`
+    também contam como motivo do usuário."""
+    texto = (corte.get("motivo_usuario") or "").strip()
+    if texto:
+        return texto
+    partes = [p.strip() for p in (corte.get("motivo_descarte"),
+                                  corte.get("motivo_texto")) if p and p.strip()]
+    return ": ".join(partes)
+
+
+def _mudanca_duracao(corte: dict) -> str:
+    """Passo 77: frase para o exemplo quando o usuário mexeu nos tempos —
+    'o usuário mudou a duração de 58 s para 31 s'."""
+    if "inicio_ia" not in corte or "fim_ia" not in corte:
+        return ""
+    antiga = corte["fim_ia"] - corte["inicio_ia"]
+    nova = corte["fim"] - corte["inicio"]
+    if abs(nova - antiga) < 0.5:
+        return ""
+    return (f"o usuário mudou a duração de {round(antiga)} s "
+            f"para {round(nova)} s")
+
+
+def _linha_exemplo(corte: dict, transcricao: dict | None) -> str:
+    """Passo 77: uma linha de exemplo — o motivo da IA, as falas, o motivo
+    escrito pelo usuário, as marcas e a mudança de duração, quando existirem."""
+    linha = f"- {corte['motivo']} Falas: {_falas_de(corte, transcricao)}"
+    motivo = _motivo_escrito(corte)
+    if motivo:
+        linha += f" | Motivo do usuário: {motivo}"
+    marcas = corte.get("marcas") or []
+    if marcas:
+        linha += f" | Marcas: {', '.join(marcas)}"
+    mudanca = _mudanca_duracao(corte)
+    if mudanca:
+        linha += f" | {mudanca}"
+    return linha
+
+
+def _mais_uteis(pares: list, limite: int = 5) -> list:
+    """Passo 77: até `limite` exemplos, priorizando quem TEM motivo escrito;
+    sem motivo os mais recentes completam a lista."""
+    com_motivo = [par for par in pares if _motivo_escrito(par[0])]
+    sem_motivo = [par for par in pares if not _motivo_escrito(par[0])]
+    com_motivo = sorted(com_motivo,
+                        key=lambda par: par[0].get("avaliado_em", ""))[-limite:]
+    faltam = limite - len(com_motivo)
+    if faltam > 0:
+        sem_motivo = sorted(sem_motivo,
+                            key=lambda par: par[0].get("avaliado_em", ""))[-faltam:]
+    return com_motivo + sem_motivo
+
+
 def _exemplos_humor(pasta_atual: Path | None = None) -> str:
     """Passo 14: lê `saida/*/cortes.json` e monta exemplos do humor do usuário.
 
     Passo 52: o vídeo que está sendo processado (`pasta_atual`) é ignorado e
-    os exemplos são separados por categoria ("engracado" e "interessante")."""
+    os exemplos são separados por categoria ("engracado" e "interessante").
+    Passo 77: cada exemplo leva o motivo escrito pelo usuário, as marcas e a
+    mudança de duração; exemplos com motivo escrito têm prioridade."""
     aprovados, descartados = [], []
     for caminho in sorted(Path("saida").glob("*/cortes.json")):
         # Passo 52: não usa os cortes do próprio vídeo que está sendo processado.
@@ -173,17 +230,13 @@ def _exemplos_humor(pasta_atual: Path | None = None) -> str:
         partes.append(f"Exemplos de trechos {categoria}:")
         if do_tipo:
             partes.append("O usuário GOSTOU de:")
-            # Passo 19: os 5 mais recentes de cada tipo (sem avaliado_em, vem primeiro).
-            recentes = sorted(do_tipo, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
-            for corte, transcricao in recentes:
-                falas = _falas_de(corte, transcricao)
-                partes.append(f"- {corte['motivo']} Falas: {falas}")
+            # Passo 19/77: os mais úteis (quem tem motivo escrito primeiro).
+            for corte, transcricao in _mais_uteis(do_tipo):
+                partes.append(_linha_exemplo(corte, transcricao))
         if nao_do_tipo:
             partes.append("O usuário NÃO GOSTOU de:")
-            recentes = sorted(nao_do_tipo, key=lambda par: par[0].get("avaliado_em", ""))[-5:]
-            for corte, transcricao in recentes:
-                falas = _falas_de(corte, transcricao)
-                partes.append(f"- {corte['motivo']} Falas: {falas}")
+            for corte, transcricao in _mais_uteis(nao_do_tipo):
+                partes.append(_linha_exemplo(corte, transcricao))
     return "\n".join(partes)
 
 

@@ -116,9 +116,10 @@ def _herdar_status(pasta: Path) -> None:
                 if velho.get("ajustado_manualmente"):
                     novo["inicio"] = velho["inicio"]
                     novo["fim"] = velho["fim"]
-                # Passo 52: herda categoria, motivo do descarte e os tempos
-                # originais da IA.
+                # Passo 52/77: herda categoria, motivo (do usuário e os
+                # campos antigos), marcas e os tempos originais da IA.
                 for campo in ("categoria", "motivo_descarte", "motivo_texto",
+                              "motivo_usuario", "marcas",
                               "inicio_ia", "fim_ia"):
                     if campo in velho:
                         novo[campo] = velho[campo]

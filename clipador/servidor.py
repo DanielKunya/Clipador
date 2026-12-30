@@ -24,8 +24,7 @@ from pydantic import BaseModel
 from clipador import audio, cortar, legendas
 # Passo 75: regras compartilhadas com a revisão Gradio (`revisar.py`) — ficam
 # num módulo próprio para sobreviver quando `revisar.py` for apagado.
-from clipador.regras import (MOTIVOS_DESCARTE,
-                             mudou_tempos as _mudou_tempos,
+from clipador.regras import (mudou_tempos as _mudou_tempos,
                              redistribuir_palavras as _redistribuir_palavras)
 from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salvar_json
 
@@ -59,7 +58,10 @@ PASTA_WEB = Path(__file__).resolve().parent / "web"
 
 
 class CorpoPatch(BaseModel):
-    """Passo 66: campos que o PATCH de um corte aceita (só os enviados)."""
+    """Passo 66: campos que o PATCH de um corte aceita (só os enviados).
+    Passo 77: `motivo_usuario` (texto livre, opcional) e `marcas` substituem
+    a lista fixa de motivos; `motivo_descarte`/`motivo_texto` continuam
+    aceitos para a interface antiga."""
     inicio: float | None = None
     fim: float | None = None
     status: str | None = None
@@ -67,6 +69,8 @@ class CorpoPatch(BaseModel):
     titulo: str | None = None
     descricao: str | None = None
     tags: list[str] | str | None = None
+    motivo_usuario: str | None = None
+    marcas: list[str] | None = None
     motivo_descarte: str | None = None
     motivo_texto: str | None = None
 
@@ -597,7 +601,10 @@ def criar_app() -> FastAPI:
                                f"(use {' ou '.join(TIPOS_CORTE)}).")
                 corte["categoria"] = corpo.categoria
 
-            # Passo 29/51: status e campos de descarte.
+            # Passo 29/51/77: status e campos de descarte. O `motivo` é da IA
+            # e nunca é sobrescrito; o motivo escrito do usuário vai em
+            # `motivo_usuario` (aprovar e desaprovar). Campos antigos
+            # `motivo_descarte`/`motivo_texto` continuam aceitos.
             if corpo.status is not None:
                 if corpo.status not in STATUS_VALIDOS:
                     raise HTTPException(
@@ -607,23 +614,35 @@ def criar_app() -> FastAPI:
                 corte["status"] = corpo.status
                 corte["avaliado_em"] = datetime.now().isoformat()
                 if corpo.status == "aprovado":
-                    # Passo 51: aprovar limpa os campos de descarte.
+                    # Passo 51: aprovar limpa os campos de descarte antigos.
                     corte.pop("motivo_descarte", None)
                     corte.pop("motivo_texto", None)
                 else:
                     if corpo.motivo_descarte is not None:
-                        if corpo.motivo_descarte not in MOTIVOS_DESCARTE:
-                            raise HTTPException(
-                                status_code=422,
-                                detail=f"Motivo inválido: {corpo.motivo_descarte}.")
+                        # Passo 77: sem lista fixa — o texto vale como veio.
                         corte["motivo_descarte"] = corpo.motivo_descarte
                         # Passo 51: "outro" guarda o texto digitado.
                         if corpo.motivo_descarte == "outro" and corpo.motivo_texto:
                             corte["motivo_texto"] = corpo.motivo_texto.strip()
-                    elif "motivo_descarte" not in corte and corpo.status == "descartado":
-                        raise HTTPException(
-                            status_code=422,
-                            detail="Descartar exige o motivo do descarte.")
+                if corpo.motivo_usuario is not None:
+                    texto = corpo.motivo_usuario.strip()
+                    if texto:
+                        corte["motivo_usuario"] = texto
+                    else:
+                        corte.pop("motivo_usuario", None)
+
+            # Passo 77: marcas do corte (um ou os dois tipos).
+            if corpo.marcas is not None:
+                invalidas = [m for m in corpo.marcas if m not in TIPOS_CORTE]
+                if invalidas:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Marcas inválidas: {', '.join(invalidas)} "
+                               f"(use {' ou '.join(TIPOS_CORTE)}).")
+                if corpo.marcas:
+                    corte["marcas"] = list(corpo.marcas)
+                else:
+                    corte.pop("marcas", None)
 
             # Passo 54: título, descrição e tags.
             campos_texto = any(valor is not None
@@ -701,12 +720,6 @@ def criar_app() -> FastAPI:
             cortes.remove(corte)
             salvar_json(caminho, cortes)
         return {"apagado": corte_id}
-
-    @app.get("/api/motivos")
-    def motivos():
-        """Passo 72: os motivos de descarte do servidor, para o painel de
-        decisão montar a lista sem repetir a fonte no cliente."""
-        return list(MOTIVOS_DESCARTE)
 
     @app.patch("/api/videos/{nome}/falas/{indice}")
     def editar_fala(nome: str, indice: int, corpo: CorpoFalas):

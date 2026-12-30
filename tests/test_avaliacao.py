@@ -13,7 +13,8 @@ from clipador.avaliacao import (
     _contar,
     _contar_por_categoria,
     _momentos_perdidos,
-    _motivos_descarte,
+    _motivos_escritos,
+    _texto_motivos,
     _percentual_ajuste,
 )
 from clipador.revisar import MOTIVOS_DESCARTE, _corte_manual
@@ -99,14 +100,30 @@ def test_percentual_ajuste_e_momentos_perdidos():
     assert _momentos_perdidos(so_manual) == 1
 
 
-def test_motivos_descarte_conta_por_motivo():
+def test_motivos_escritos_separa_aprovados_e_descartados():
+    # Passo 77: lista os motivos escritos; `motivo_usuario` vale para os dois
+    # status e os campos antigos (`motivo_descarte`/`motivo_texto`) também
+    # contam como motivo do usuário.
     cortes = [
-        _corte(1, 0.0, 10.0, "descartado", motivo_descarte="sem graça"),
-        _corte(2, 10.0, 20.0, "descartado", motivo_descarte="sem graça"),
-        _corte(3, 20.0, 30.0, "descartado", motivo_descarte="repetido"),
-        _corte(4, 30.0, 40.0, "aprovado"),
+        _corte(1, 0.0, 10.0, "aprovado", motivo_usuario="muito engraçado"),
+        _corte(2, 10.0, 20.0, "descartado", motivo_usuario="longo demais"),
+        _corte(3, 20.0, 30.0, "descartado", motivo_descarte="outro",
+               motivo_texto="já vi esse jogo"),
+        _corte(4, 30.0, 40.0, "aprovado"),  # sem motivo escrito
+        _corte(5, 40.0, 50.0, "pendente", motivo_usuario="nem decidir"),
     ]
-    assert _motivos_descarte(cortes) == {"sem graça": 2, "repetido": 1}
+    assert _motivos_escritos(cortes) == {
+        "aprovado": ["muito engraçado"],
+        "descartado": ["longo demais", "outro: já vi esse jogo"],
+    }
+
+
+def test_texto_motivos_lista_escritos():
+    motivos = {"aprovado": ["bom"], "descartado": ["chato", "longo"]}
+    texto = _texto_motivos(motivos)
+    assert 'aprovados: "bom"' in texto
+    assert '"chato"' in texto and '"longo"' in texto
+    assert _texto_motivos({"aprovado": [], "descartado": []}) == "nenhum"
 
 
 def test_executar_imprime_taxa_so_da_ia_e_demais_metricas(
@@ -131,7 +148,8 @@ def test_executar_imprime_taxa_so_da_ia_e_demais_metricas(
     assert "taxa=50%" in texto
     assert "manuais=1" in texto
     assert "ajuste=0%" in texto
-    assert "motivos=começa tarde=1" in texto
+    # Passo 77: o motivo antigo aparece na lista de descartados.
+    assert 'descartados: "começa tarde"' in texto
     # Passo 50: aprovados/descartados por categoria (manual e pendente fora).
     assert "por_categoria=engracado 1/0, interessante 0/1" in texto
     assert "TOTAL:" in texto

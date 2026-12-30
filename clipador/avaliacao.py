@@ -1,7 +1,7 @@
 """Passos 22, 29 e 50: mede a qualidade das avaliacoes — taxa de aprovacao (so
 cortes da IA), momentos perdidos (cortes manuais), percentual que precisou de
-ajuste, contagem por motivo de descarte e aprovados/descartados por categoria
-(Passo 50)."""
+ajuste e aprovados/descartados por categoria (Passo 50). Passo 77: lista os
+motivos escritos pelo usuário, separados em aprovados e descartados."""
 
 from pathlib import Path
 
@@ -59,14 +59,24 @@ def _percentual_ajuste(cortes: list[dict]):
     return ajustados / len(ia)
 
 
-def _motivos_descarte(cortes: list[dict]) -> dict:
-    """Passo 29: contagem por motivo_descarte."""
-    motivos: dict = {}
+def _motivos_escritos(cortes: list[dict]) -> dict:
+    """Passo 77: os motivos QUEM ESCREVEU, separados em aprovados e
+    descartados. Cortes antigos com `motivo_descarte`/`motivo_texto` também
+    contam (mesma regra do `notas._motivo_escrito`)."""
+    escritos = {"aprovado": [], "descartado": []}
     for corte in cortes:
-        motivo = corte.get("motivo_descarte")
-        if motivo:
-            motivos[motivo] = motivos.get(motivo, 0) + 1
-    return motivos
+        status = corte.get("status")
+        if status not in escritos:
+            continue
+        texto = (corte.get("motivo_usuario") or "").strip()
+        if not texto:
+            partes = [p.strip() for p in (corte.get("motivo_descarte"),
+                                          corte.get("motivo_texto"))
+                      if p and p.strip()]
+            texto = ": ".join(partes)
+        if texto:
+            escritos[status].append(texto)
+    return escritos
 
 
 def _taxa(aprovados: int, descartados: int):
@@ -86,9 +96,14 @@ def _texto_percentual(percentual) -> str:
 
 
 def _texto_motivos(motivos: dict) -> str:
-    if not motivos:
+    """Passo 77: lista os motivos escritos, separados em aprovados e
+    descartados: `aprovados: "a" | descartados: "b", "c"`."""
+    aprovados = motivos.get("aprovado", [])
+    descartados = motivos.get("descartado", [])
+    if not aprovados and not descartados:
         return "nenhum"
-    return ", ".join(f"{m}={q}" for m, q in sorted(motivos.items()))
+    fmt = lambda lista: ", ".join(f'"{m}"' for m in lista) or "nenhum"  # noqa: E731
+    return f"aprovados: {fmt(aprovados)} | descartados: {fmt(descartados)}"
 
 
 def _texto_por_categoria(por_categoria: dict) -> str:
@@ -127,7 +142,9 @@ def executar() -> None:
     total_manuais = 0
     total_ia = 0
     total_ajustados = 0
-    motivos_total: dict = {}
+    # Passo 77: motivos escritos somados entre os vídeos (aprovados e
+    # descartados em listas separadas).
+    motivos_total = {"aprovado": [], "descartado": []}
     # Passo 50: aprovados/descartados por categoria somados entre os vídeos.
     por_categoria_total: dict = {}
     encontrou = False
@@ -137,15 +154,15 @@ def executar() -> None:
         contagem = _contar(cortes)
         manuais = _momentos_perdidos(cortes)
         ajustados = sum(1 for c in ia if c.get("ajustado_manualmente"))
-        motivos = _motivos_descarte(cortes)
+        motivos = _motivos_escritos(cortes)
         por_categoria = _contar_por_categoria(cortes)
         for chave in total:
             total[chave] += contagem[chave]
         total_manuais += manuais
         total_ia += len(ia)
         total_ajustados += ajustados
-        for motivo, quantidade in motivos.items():
-            motivos_total[motivo] = motivos_total.get(motivo, 0) + quantidade
+        for status in motivos_total:
+            motivos_total[status].extend(motivos[status])
         for categoria, contagem_categoria in por_categoria.items():
             soma = por_categoria_total.setdefault(
                 categoria, {"aprovado": 0, "descartado": 0})

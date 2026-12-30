@@ -193,6 +193,71 @@ def test_exemplos_humor_sem_categoria_usa_engracado(tmp_path, monkeypatch):
     assert "motivo-velho" in texto
 
 
+# --- Passo 77: exemplos com o motivo escrito pelo usuário --------------------
+
+def test_exemplos_humor_inclui_motivo_escrito_marcas_e_duracao(tmp_path, monkeypatch):
+    # Passo 77: o exemplo leva o motivo que o usuário escreveu, as marcas e
+    # a mudança de duração que ele fez nos tempos.
+    monkeypatch.chdir(tmp_path)
+    _salvar_cortes(tmp_path / "saida" / "outro", [
+        {"status": "aprovado", "motivo": "motivo-ia", "categoria": "engracado",
+         "inicio": 10.0, "fim": 40.0, "inicio_ia": 8.0, "fim_ia": 42.0,
+         "motivo_usuario": "muito engraçado", "marcas": ["engracado"]},
+    ])
+
+    texto = _exemplos_humor()
+
+    assert "Motivo do usuário: muito engraçado" in texto
+    assert "Marcas: engracado" in texto
+    assert "o usuário mudou a duração de 34 s para 30 s" in texto
+
+
+def test_exemplos_humor_motivo_antigo_conta_como_do_usuario(tmp_path, monkeypatch):
+    # Passo 77: cortes antigos com `motivo_descarte`/`motivo_texto` também
+    # contam como motivo do usuário.
+    monkeypatch.chdir(tmp_path)
+    _salvar_cortes(tmp_path / "saida" / "outro", [
+        {"status": "descartado", "motivo": "motivo-ia", "categoria": "engracado",
+         "inicio": 0.0, "fim": 5.0, "motivo_descarte": "outro",
+         "motivo_texto": "já vi esse jogo"},
+    ])
+
+    texto = _exemplos_humor()
+
+    assert "Motivo do usuário: outro: já vi esse jogo" in texto
+
+
+def test_exemplos_humor_prioriza_quem_tem_motivo_escrito(tmp_path, monkeypatch):
+    # Passo 77: até 5 exemplos, priorizando quem TEM motivo escrito; sem
+    # motivo os mais recentes completam a lista.
+    monkeypatch.chdir(tmp_path)
+    cortes = []
+    for i in range(6):
+        cortes.append({"status": "aprovado", "motivo": f"sem-motivo-{i}",
+                       "categoria": "engracado", "inicio": float(i),
+                       "fim": float(i) + 1.0,
+                       "avaliado_em": f"2026-01-0{i + 1}T10:00:00"})
+    cortes.append({"status": "aprovado", "motivo": "com-motivo",
+                   "categoria": "engracado", "inicio": 100.0, "fim": 101.0,
+                   "avaliado_em": "2026-02-01T10:00:00",
+                   "motivo_usuario": "ri alto"})
+    cortes.append({"status": "aprovado", "motivo": "com-motivo-2",
+                   "categoria": "engracado", "inicio": 102.0, "fim": 103.0,
+                   "avaliado_em": "2026-02-02T10:00:00",
+                   "motivo_usuario": "clipes faceis"})
+    _salvar_cortes(tmp_path / "saida" / "outro", cortes)
+
+    texto = _exemplos_humor()
+
+    # Os dois com motivo escrito entram, mesmo sendo mais novos.
+    assert "com-motivo" in texto
+    assert "com-motivo-2" in texto
+    # Sem motivo escrito: entram só os 3 mais recentes (5 - 2 com motivo).
+    assert "sem-motivo-5" in texto
+    assert "sem-motivo-3" in texto
+    assert "sem-motivo-0" not in texto
+
+
 # --- Passo 76: notas parciais, 20% de falha e "bloco N de M" ----------------
 
 import json  # noqa: E402

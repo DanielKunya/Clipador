@@ -192,6 +192,25 @@ def test_herda_categoria_motivo_e_textos_editados(tmp_path):
     assert corte["tags"] == ["a", "b"]
 
 
+def test_herda_motivo_usuario_e_marcas(tmp_path):
+    # Passo 77: o motivo escrito pelo usuário e as marcas herdam junto com o
+    # status; o `motivo` da IA nunca é sobrescrito.
+    velho = _corte(1, 100.0, 110.0, status="aprovado",
+                   motivo_usuario="muito engraçado",
+                   marcas=["engracado", "interessante"])
+    novo = _corte(1, 101.0, 109.0)
+    _preparar(tmp_path, [velho], [novo])
+
+    _herdar_status(tmp_path)
+
+    resultado = ler_json(tmp_path / "cortes.json")
+    corte = resultado[0]
+    assert corte["motivo_usuario"] == "muito engraçado"
+    assert corte["marcas"] == ["engracado", "interessante"]
+    # O motivo da IA continua sendo o do corte novo.
+    assert corte["motivo"] == "motivo"
+
+
 def test_sem_textos_editados_nao_hera_textos(tmp_path):
     velho = _corte(1, 100.0, 110.0, status="aprovado", categoria="engracado")
     novo = _corte(1, 101.0, 109.0)

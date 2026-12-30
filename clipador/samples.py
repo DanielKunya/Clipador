@@ -172,8 +172,14 @@ def montar_exemplos(limite: int = MAX_EXEMPLOS_POR_TIPO,
             continue
         linhas.append(f"Exemplos de trechos {tipo} que o usuário escolheu:")
         for exemplo in do_tipo:
-            linhas.append(f"- {exemplo.get('porque', '')} "
-                          f"Falas: {exemplo.get('falas', '')}")
+            linha = (f"- {exemplo.get('porque', '')} "
+                     f"Falas: {exemplo.get('falas', '')}")
+            # Passo 77: se o exemplo tiver um motivo escrito pelo usuário
+            # (`motivo_usuario` em `dados/exemplos.json`), ele vai junto.
+            motivo = (exemplo.get("motivo_usuario") or "").strip()
+            if motivo:
+                linha += f" | Motivo do usuário: {motivo}"
+            linhas.append(linha)
     texto = ""
     for linha in linhas:
         if len(texto) + len(linha) + 1 > max_chars:

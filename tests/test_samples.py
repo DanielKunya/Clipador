@@ -202,6 +202,27 @@ def test_montar_exemplos_ate_oito_por_tipo_os_mais_novos(tmp_path, monkeypatch):
     assert "Exemplos de trechos interessante" in texto
 
 
+def test_montar_exemplos_inclui_motivo_escrito_pelo_usuario(tmp_path, monkeypatch):
+    # Passo 77: um sample com `motivo_usuario` mostra o motivo do usuário.
+    monkeypatch.chdir(tmp_path)
+    exemplos = [
+        {"nome": "e0.mp4", "tipo": "engracado", "porque": "porque 0",
+         "falas": "falas 0", "motivo_usuario": "ri do jeito dele"},
+        {"nome": "e1.mp4", "tipo": "engracado", "porque": "porque 1",
+         "falas": "falas 1"},
+    ]
+    samples_mod.ARQUIVO_EXEMPLOS.parent.mkdir(parents=True, exist_ok=True)
+    salvar_json(samples_mod.ARQUIVO_EXEMPLOS, exemplos)
+
+    texto = montar_exemplos()
+
+    assert "Motivo do usuário: ri do jeito dele" in texto
+    # Quem não tem motivo escrito continua com a linha de sempre.
+    linhas = texto.splitlines()
+    linha_sem_motivo = [ln for ln in linhas if "porque 1" in ln][0]
+    assert "Motivo do usuário" not in linha_sem_motivo
+
+
 def test_montar_exemplos_respeita_o_teto_de_letras(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     exemplos = [{"nome": f"e{i}.mp4", "tipo": "engracado",
