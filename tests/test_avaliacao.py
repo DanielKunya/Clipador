@@ -1,12 +1,8 @@
-"""Teste do Passo 29: corte manual em revisar.py e métricas em avaliacao.py
-(taxa só da IA, momentos perdidos, % de ajuste e motivos de descarte).
-Passo 50: motivo "desinteressante" e aprovados/descartados por categoria."""
-
-import pytest
-
-# Passo 41: no CI só existem pytest e numpy — sem gradio o arquivo é pulado em
-# vez de falhar.
-pytest.importorskip("gradio")
+"""Teste das métricas em avaliacao.py (taxa só da IA, momentos perdidos,
+% de ajuste e motivos de descarte). Passo 50: motivo "desinteressante" e
+aprovados/descartados por categoria. Passo 86: `revisar.py` (Gradio) foi
+removido — os motivos de descarte vivem em `regras.py` e o corte manual da
+interface nova é coberto por `test_servidor.py`."""
 
 from clipador.avaliacao import (
     executar,
@@ -17,7 +13,7 @@ from clipador.avaliacao import (
     _texto_motivos,
     _percentual_ajuste,
 )
-from clipador.revisar import MOTIVOS_DESCARTE, _corte_manual
+from clipador.regras import MOTIVOS_DESCARTE
 from clipador.util import ler_json, salvar_json
 
 
@@ -36,17 +32,6 @@ def _corte(id_: int, inicio: float, fim: float, status: str = "pendente", **extr
     }
     corte.update(extras)
     return corte
-
-
-def test_corte_manual_tem_origem_manual_aprovado_nota_10():
-    corte = _corte_manual(7, 10.0, 20.0, "gate final")
-    assert corte["origem"] == "manual"
-    assert corte["status"] == "aprovado"
-    assert corte["nota"] == 10
-    assert corte["motivo"] == "gate final"
-    assert corte["id"] == 7
-    assert corte["inicio"] == 10.0
-    assert corte["fim"] == 20.0
 
 
 def test_lista_de_motivos_de_descarte():

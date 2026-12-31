@@ -42,8 +42,10 @@ Depois é só instalar em qualquer máquina com
 ## Uso
 
 **Jeito fácil (sem terminal):** dê dois cliques em `Clipador.bat`. Ele abre a
-tela do Clipador no navegador: escolha o vídeo, clique em **Processar** e
-acompanhe a etapa atual; há um botão para abrir a tela de revisão. Se a
+janela do Clipador (nativa, via `pywebview`; sem `pywebview`, cai no
+navegador): escolha o vídeo no seletor do Windows — ele é registrado, nunca
+copiado —, clique em **Processar** e acompanhe as etapas na tela; ao
+terminar, a revisão abre no editor para aprovar/descartar e exportar. Se a
 `.venv` ainda não existir, o `.bat` cria e instala tudo sozinho.
 
 Pelo terminal, um vídeo:
@@ -82,25 +84,27 @@ A saída de cada vídeo fica em `saida\<nome-do-video>\`:
 | `cortes_anterior.json` | cópia dos cortes da vez anterior (a herança usa esta) |
 | `progresso.json` | em que etapa cada vídeo parou (permite retomar) |
 | `clipes/` | clipes horizontais + miniaturas |
-| `verticais/` | versões 1080x1920 com legenda |
-| `unificados/` | partes intermediárias do compilado (pesado, pode apagar com `--limpar`) |
-| `compilado.mp4` | todos os aprovados em um só vídeo |
+| `prontos/` | exportação do editor: `corte_NNN.mp4` (vertical 1080x1920 com legenda) + `corte_NNN.txt` (título, descrição e tags) |
+| `prontos/compilado.mp4` | todos os aprovados em um só vídeo vertical |
 | `concluido.txt` | criado só quando todas as etapas terminam |
 
 Etapas individuais (também dá para rodar uma por uma):
 
 ```powershell
-.\.venv\Scripts\python.exe -m clipador.revisar "videos\teste.mp4"
 .\.venv\Scripts\python.exe -m clipador.legendas "videos\teste.mp4"
 .\.venv\Scripts\python.exe -m clipador.compilar "videos\teste.mp4"
 .\.venv\Scripts\python.exe -m clipador.avaliacao
 ```
 
-Use `revisar` (tela Gradio) para aprovar ou descartar cortes antes de gerar
-legendas e compilado: tem atalhos de teclado (**A** aprova, **D** descarta),
-contador de pendentes, filtro por status/nota, ordenação por nota, prévia com
-10 s de contexto e correção do texto das falas antes de gerar as legendas.
-A IA também aprende com as suas aprovações/descartes nos próximos vídeos.
+Na janela, a revisão acontece no **editor**: aprovar/descartar com **A**/**D**
+(ou pelos botões), **espaço** pausa/continua a prévia, **Ctrl+Z** desfaz;
+título, descrição e tags são editáveis; as falas podem ser corrigidas com
+duplo clique; a linha do tempo mostra miniaturas e permite mover/esticar
+clipes com alças (o corte gruda na borda da fala mais próxima, salvo com
+**Alt**). O **Exportar** corta cada aprovado, gera a versão vertical com
+legenda e o `compilado.mp4`, mostrando "N de M" e um botão **Abrir pasta** no
+fim. A IA também aprende com as suas aprovações/descartes nos próximos
+vídeos.
 
 `avaliacao` mostra métricas de todos os vídeos de `saida/`: taxa de aprovação
 da IA, momentos perdidos (cortes que a IA não sugeriu), % de ajuste manual e
@@ -129,13 +133,15 @@ registrados em `saida\log.txt` sem parar os demais.
 ## Estrutura
 
 ```
-Clipador.bat          abre a interface sem terminal (cria a .venv se preciso)
+Clipador.bat          abre a janela do Clipador sem terminal (cria a .venv se preciso)
 main.py               orquestrador (vídeo ou pasta)
 config.py             modelos e constantes
 diagnostico.py        checa o ambiente (FFmpeg, NVENC, Ollama, GPU, disco)
 clipador/
   util.py             leitura/escrita de JSON, CLI e detecção de NVENC
-  app.py              interface Gradio (escolher vídeo, processar, etapa atual)
+  janela.py           janela nativa (pywebview) + servidor em porta livre
+  servidor.py         API local (FastAPI): processar, revisar, exportar
+  regras.py           regras compartilhadas (motivos de descarte, tolerâncias)
   audio.py            extrai áudio
   transcrever.py      faster-whisper
   eventos.py          YAMNet: RISADA / GRITO
@@ -143,22 +149,28 @@ clipador/
   reavaliar.py        segunda passada: reavalia os finalistas com mais contexto
   selecionar.py       filtro de nota mínima e limite de cortes
   cortar.py            corte com h264_nvenc (ou libx264 sem GPU) + loudnorm
-  revisar.py          tela Gradio de aprovação (atalhos, filtros, prévia)
   avaliacao.py        métricas de aprovação por vídeo e no total
   textos.py           título, descrição e tags
   miniatura.py        capa com título sobreposto
   legendas.py         legendas ASS + vertical 1080x1920
   compilar.py         junta os aprovados em compilado.mp4
+  web/                interface (HTML/CSS/JS puro, sem CDN):
+    index.html        página única (processamento + editor)
+    estilo.css        visual do Clipador
+    comum.js          navegação entre telas e botão "Fechar"
+    processamento.js  etapas, log, falhas com retry e exportação
+    editor.js         revisão: clipes, falas, timeline e atalhos
 ```
 
 ## Testes
 
 Os testes não exigem GPU, Ollama nem FFmpeg — quem depende desses pacotes
-(`gradio`, `pysubs2`, `ollama`) é pulado quando não está instalado:
+(`ollama`, `pysubs2`) é pulado quando não está instalado:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
 ```
 
 No GitHub, o workflow `.github/workflows/testes.yml` roda a suíte a cada push
-instalando apenas `pytest` e `numpy`.
+instalando `pytest`, `numpy`, `pydantic`, `ollama`, `pysubs2`, `fastapi`,
+`uvicorn` e `httpx`.

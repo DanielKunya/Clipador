@@ -9,7 +9,6 @@ numpy
 tensorflow
 tensorflow-hub
 setuptools<81
-gradio
 pywebview
 fastapi
 uvicorn

@@ -1,32 +1,31 @@
 # PAROU AQUI — ponto de parada (31/12/2026)
 
 ## Estado geral
-- **Passos 76–85: CONCLUÍDOS**, todos commitados e no GitHub (`origin/master`).
-- Testes: **361 passed** (`$env:PYTHONIOENCODING="utf-8"; .\.venv\Scripts\python.exe -m pytest -q`).
+- **Passos 76–86: CONCLUÍDOS** — spec V2 inteira feita; tudo commitado e no
+  GitHub (`origin/master`).
+- Testes: **322 passed** (`$env:PYTHONIOENCODING="utf-8"; .\.venv\Scripts\python.exe -m pytest -q`).
+  A suíte tinha 361; o Passo 86 removeu 39 testes (`tests/test_app.py`,
+  `tests/test_revisar.py` e 1 teste de `test_avaliacao.py` que cobria
+  `_corte_manual` de `revisar.py`).
 - `node --check` OK nos 3 JS (`editor.js`, `comum.js`, `processamento.js`).
-- Passo 86 (apagar `app.py`/`revisar.py`/Gradio) continua **BLOQUEADO** até o
-  usuário aprovar a nova tela. **Não apagar nada ainda.**
 
-## O que o Passo 85 fez
-- `web/comum.js`: "Fechar" **no editor** agora chama `fecharEditor()` —
-  volta para a tela de processamento (`mostrarTela("tela-processamento")`)
-  e engatilha `aoVoltarProcessamento()` se existir; **NÃO** encerra nada.
-  "Fechar" **na tela de processamento** continua igual: confirmação quando
-  `window.processamentoAtivo` e depois `pedirParaEncerrar()`
-  (POST `/api/encerrar`).
-- `web/processamento.js`: nova função `aoVoltarProcessamento()` —
-  re-renderiza etapas/log do estado atual **sem** abrir o editor de novo
-  (nada de `terminarComSucesso`/`abrirTelaEditor` aqui); se o processamento
-  ainda roda, retoma `comecarSondagem()`; se falhou, mostra o aviso com os
-  botões; se concluiu, só esconde o aviso.
-- `servidor.py`: `encerrar_servidor()` agora mata também a própria árvore
-  (`_matar_pid(os.getpid())`) antes do `os._exit(0)` — no Windows o
-  `taskkill /T /F` leva os ffmpeg lançados direto pelo servidor (proxy,
-  quadro, exportação) que antes ficariam órfãos.
-- Testes: novo `tests/test_passo85_fechar.py` (2 de encerrar com árvore
-  própria + 3 estáticos de JS); asserção de `test_janela.py`
-  `test_encerrar_servidor_mata_vivos_e_sai` atualizada para
-  `kills == [11, os.getpid()]`.
+## O que o Passo 86 fez (limpeza)
+- Apagados `clipador/app.py` e `clipador/revisar.py` (telas antigas em Gradio).
+- Apagados `tests/test_app.py` e `tests/test_revisar.py`.
+- `tests/test_avaliacao.py` adaptado: `MOTIVOS_DESCARTE` agora vem de
+  `clipador/regras.py`; saiu o `importorskip("gradio")`; o teste de
+  `_corte_manual` saiu (corte manual da interface nova é coberto por
+  `tests/test_servidor.py::test_post_corte_manual`).
+- `requirements.txt`: `gradio` removido (`pywebview` continua — agora
+  instalado no `.venv`, versão 6.2.1).
+- CI (`.github/workflows/testes.yml`): `gradio` removido da instalação.
+- `README.md`: reescrito para a interface nova — janela nativa (pywebview),
+  tela de processamento, editor (atalhos A/D/espaço/Ctrl+Z, timeline com
+  miniaturas), exportação em `prontos/` com `compilado.mp4` vertical, e a
+  estrutura de arquivos atual (`janela.py`, `servidor.py`, `regras.py`,
+  `web/`).
+- Comentários históricos em `servidor.py`/`regras.py` que citam `revisar.py`
+  foram mantidos (registram a origem das regras compartilhadas).
 
 ## Correção de ambiente (pós-Passo 85)
 - Erro do usuário: `python -m clipador.janela` rodando com o **Python do
@@ -39,21 +38,16 @@
   orientação clara ("use o Clipador.bat ou ative o .venv") e sai com código 1
   (o `if errorlevel 1 pause` do `Clipador.bat` mantém a janela aberta).
 - Verificado sem GUI: servidor sobe em porta livre, `GET /` devolve 200 com a
-  interface nova, `GET /api/videos` lista os vídeos registrados; pytest
-  **361 passed**.
+  interface nova, `GET /api/videos` lista os vídeos registrados.
 - **Como iniciar**: duplo clique no `Clipador.bat` (já usa o `.venv` e, se não
   existir, cria e instala) ou `.venv\Scripts\python.exe -m clipador.janela`.
   Não usar o `python` do sistema.
 
-## Próximo passo: 86 — limpeza (SÓ COM APROVAÇÃO DO USUÁRIO)
-Spec (L112–113): apagar `app.py`, `revisar.py`, Gradio do `requirements.txt`
-e do CI, e atualizar o README. **Só depois que o usuário aprovar a tela
-nova** — ele vai testar a build e voltar com correções/aprovação.
-Ao aprovar: apagar os arquivos, remover `gradio` de `requirements.txt`,
-ajustar o workflow do CI (`.github/workflows/`), reescrever o README para a
-interface nova (pywebview + FastAPI, sem Gradio), apagar os testes que cobrem
-`app.py`/`revisar.py` (`tests/test_app.py` e similares — conferir antes),
-pytest verde → commit `Passo86: ...` → push.
+## Próximo passo
+- Nada pendente da spec. O usuário testa a build; correções viram novos
+  pedidos.
+- O Passo 86 foi executado após o aval do usuário ("tá bom, pode continuar até
+  concluir o objetivo" — 31/12/2026).
 
 ## Lembretes importantes
 - UMA etapa por vez, em ordem; ler os arquivos antes de editar; mudar só o
