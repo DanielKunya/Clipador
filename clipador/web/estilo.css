@@ -334,3 +334,84 @@ select.campo-arquivo {
   flex: 0 0 130px; /* Passo 81/82: linha do tempo embaixo */
   background: var(--barra);
 }
+
+/* --- Passo 81: itens da lista de clipes (borda por estado) --- */
+
+.clipes-item {
+  border: 2px solid var(--caixa); /* cinza: pendente */
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  background: var(--fundo);
+}
+
+.clipes-aprovado {
+  border-color: #3f9d5a; /* verde */
+}
+
+.clipes-descartado {
+  border-color: #c0474a; /* vermelho */
+}
+
+.clipes-item.selecionado {
+  background: #2a2b31;
+  outline: 1px solid #8a90a0;
+}
+
+.clipes-nome {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clipes-tempo {
+  font-size: 12px;
+  color: #aab0be;
+}
+
+/* --- Passo 81: falas anterior / atual / próxima --- */
+
+.fala {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #232429;
+}
+
+.fala-anterior,
+.fala-proxima {
+  opacity: 0.55; /* as vizinhas ficam apagadas */
+}
+
+.fala-atual {
+  background: var(--caixa);
+  font-weight: 600; /* a fala atual é destacada */
+}
+
+.fala-editavel {
+  cursor: text;
+}
+
+.fala-tempo {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: #aab0be;
+}
+
+.fala-texto {
+  min-width: 0;
+}
+
+.fala-correcao {
+  width: 100%;
+  border: 1px solid #8a90a0;
+  border-radius: 4px;
+  background: var(--fundo);
+  color: var(--texto);
+  font: inherit;
+  resize: vertical;
+}
