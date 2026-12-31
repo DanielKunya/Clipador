@@ -28,6 +28,23 @@
   `test_encerrar_servidor_mata_vivos_e_sai` atualizada para
   `kills == [11, os.getpid()]`.
 
+## Correção de ambiente (pós-Passo 85)
+- Erro do usuário: `python -m clipador.janela` rodando com o **Python do
+  sistema** (`D:\Python\python.exe`) → `ModuleNotFoundError: No module named
+  'ollama'`. As dependências estão no `.venv`.
+- `pywebview` não estava instalado no `.venv` (consta no `requirements.txt`):
+  instalado **pywebview 6.2.1** — agora abre janela nativa (antes caía no
+  navegador por falta do pacote).
+- `clipador/janela.py`: guarda em `__main__` — se faltar dependência, imprime
+  orientação clara ("use o Clipador.bat ou ative o .venv") e sai com código 1
+  (o `if errorlevel 1 pause` do `Clipador.bat` mantém a janela aberta).
+- Verificado sem GUI: servidor sobe em porta livre, `GET /` devolve 200 com a
+  interface nova, `GET /api/videos` lista os vídeos registrados; pytest
+  **361 passed**.
+- **Como iniciar**: duplo clique no `Clipador.bat` (já usa o `.venv` e, se não
+  existir, cria e instala) ou `.venv\Scripts\python.exe -m clipador.janela`.
+  Não usar o `python` do sistema.
+
 ## Próximo passo: 86 — limpeza (SÓ COM APROVAÇÃO DO USUÁRIO)
 Spec (L112–113): apagar `app.py`, `revisar.py`, Gradio do `requirements.txt`
 e do CI, e atualizar o README. **Só depois que o usuário aprovar a tela

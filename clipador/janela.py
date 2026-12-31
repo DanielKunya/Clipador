@@ -175,4 +175,13 @@ def abrir_janela() -> None:
 
 
 if __name__ == "__main__":
-    abrir_janela()
+    try:
+        abrir_janela()
+    except ModuleNotFoundError as exc:
+        # Passo 86 (ambiente): dependência faltando no Python chamado — o
+        # caso típico é rodar `python -m clipador.janela` com o Python do
+        # sistema em vez do .venv do projeto.
+        print(f"Dependência ausente neste Python: {exc.name}")
+        print("Use o Clipador.bat (duplo clique) — ele usa o .venv do projeto;")
+        print("ou ative o ambiente antes:  .venv\\Scripts\\activate")
+        raise SystemExit(1)
