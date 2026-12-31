@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from clipador import audio, cortar, legendas
+from clipador import audio, cortar, legendas, notas
 # Passo 75: regras compartilhadas com a revisão Gradio (`revisar.py`) — ficam
 # num módulo próprio para sobreviver quando `revisar.py` for apagado.
 from clipador.regras import (mudou_tempos as _mudou_tempos,
@@ -263,7 +263,33 @@ def _aviso_do_log(pasta: Path, codigo: int | None) -> str | None:
     if falhas:
         return " | ".join(falhas[-3:])
     return (f"O processamento terminou com erro (código {codigo}). "
-            "Abra Avançado para ver o log.")
+            "Veja o log para os detalhes.")
+
+
+def _blocos_de_notas(pasta: Path) -> dict | None:
+    """Passo 80: progresso da etapa "Encontrar momentos" — quantos blocos já
+    foram concluídos de um total ("bloco 12 de 100"). Lê
+    `notas_parciais.json` (uma entrada por bloco concluído, Passo 76) e o
+    total pela duração da transcrição. None quando ainda não há transcrição
+    (a etapa nem começou)."""
+    caminho_transcricao = pasta / "transcricao.json"
+    if not caminho_transcricao.is_file():
+        return None
+    try:
+        transcricao = ler_json(caminho_transcricao)
+        duracao_total = float(transcricao.get("duracao", 0))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    total = len(notas._montar_blocos(duracao_total))
+    feitos = 0
+    caminho_parciais = pasta / "notas_parciais.json"
+    if caminho_parciais.is_file():
+        try:
+            parciais = ler_json(caminho_parciais)
+            feitos = len(parciais) if isinstance(parciais, dict) else 0
+        except (OSError, ValueError):
+            feitos = 0
+    return {"feitos": feitos, "total": total}
 
 
 def _executar_exportacao(nome: str, video: Path, pasta: Path) -> None:
@@ -632,7 +658,10 @@ def criar_app() -> FastAPI:
     def processamento(nome: str):
         """Passo 73: estado do processamento — se está rodando, etapa atual,
         código de saída (None enquanto roda ou nunca rodou), aviso legível
-        quando falhou e as últimas 300 linhas do log."""
+        quando falhou e as últimas 300 linhas do log.
+        Passo 80: `ordem` (as etapas de `main.ETAPAS`, na ordem da tela) e
+        `blocos` (progresso de "Encontrar momentos": feitos/total, ou None
+        antes da transcrição existir) para a lista de etapas da página."""
         _video, pasta = _video_ou_404(nome)
         proc = _PROCESSOS.get(nome)
         codigo = proc.poll() if proc is not None else None
@@ -642,6 +671,8 @@ def criar_app() -> FastAPI:
             "codigo": codigo,
             "aviso": _aviso_do_log(pasta, codigo),
             "linhas": _linhas_do_log(pasta),
+            "ordem": main.ETAPAS,
+            "blocos": _blocos_de_notas(pasta),
         }
 
     @app.patch("/api/videos/{nome}/cortes/{corte_id}")

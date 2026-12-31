@@ -672,9 +672,13 @@ def test_processamento_reporta_estado_e_log(cliente, processos, tmp_path):
 
 def test_processamento_sem_historico(cliente, processos):
     # Nunca rodou: nada rodando, sem código, sem aviso e sem linhas de log.
+    # Passo 80: a resposta também traz `ordem` e `blocos` (0 de 1 bloco,
+    # pois o vídeo falso de 100 s cabe num único bloco de 240 s).
     corpo = cliente.get("/api/videos/teste.mp4/processamento").json()
     assert corpo == {"processando": False, "etapa": main.ETAPAS[0],
-                     "codigo": None, "aviso": None, "linhas": []}
+                     "codigo": None, "aviso": None, "linhas": [],
+                     "ordem": main.ETAPAS,
+                     "blocos": {"feitos": 0, "total": 1}}
 
 
 def test_processamento_sucesso_nao_tem_aviso(cliente, processos, tmp_path):

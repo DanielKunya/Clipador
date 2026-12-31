@@ -27,6 +27,15 @@
       <select id="lista-videos" class="campo campo-arquivo" hidden></select>
     </div>
 
+    <!-- Passo 80: mensagem vermelha quando o processamento falha (com os
+         botões "Tentar de novo" e "Copiar erro") ou o aviso de "nenhum
+         trecho passou da nota mínima". Some quando tudo dá certo. -->
+    <div id="aviso-processamento" class="aviso-processamento" hidden>
+      <span id="aviso-texto" class="aviso-texto"></span>
+      <button id="btn-tentar-de-novo" class="botao" type="button" hidden>Tentar de novo</button>
+      <button id="btn-copiar-erro" class="botao" type="button" hidden>Copiar erro</button>
+    </div>
+
     <div class="corpo-processamento">
       <div class="bloco-log">
         <div class="rotulo-secao">Log</div>
