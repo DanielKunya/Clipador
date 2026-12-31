@@ -13,6 +13,8 @@ import socket
 import threading
 import time
 
+import main  # Passo 79: EXTENSOES para o seletor de arquivos.
+
 
 def porta_livre() -> int:
     """Passo 75: uma porta livre em 127.0.0.1 — pede uma ao sistema
@@ -74,6 +76,69 @@ def _abrir_no_navegador(url: str, server, thread) -> None:
     os._exit(0)
 
 
+class ApiNativa:
+    """Passo 79: classe exposta à página como `js_api` do pywebview.
+
+    `escolher_arquivo()` abre o seletor de arquivos do Windows e registra o
+    caminho escolhido em `dados/videos.json` (o vídeo NUNCA é copiado). A
+    página chama via `window.pywebview.api.escolher_arquivo()`. Devolve
+    {escolheu: False} quando o usuário cancela e
+    {escolheu, id, nome, caminho, tem_cortes} quando escolhe."""
+
+    def __init__(self) -> None:
+        self.janela = None  # preenchida por `abrir_janela` (janela pywebview)
+
+    def escolher_arquivo(self) -> dict:
+        caminho = self._perguntar_arquivo()
+        if not caminho:
+            return {"escolheu": False}
+        try:
+            from clipador import servidor
+            registro = servidor.registrar_video(caminho)
+        except ValueError:
+            return {"escolheu": False}
+        return {"escolheu": True, **registro}
+
+    def _perguntar_arquivo(self) -> str | None:
+        """Passo 79: o seletor nativo. Prefere o `create_file_dialog` do
+        pywebview 6 (janela já aberta, diálogo nativo do sistema); cai para o
+        tkinter quando a janela não está disponível (ou pywebview antigo).
+        Devolve o caminho escolhido ou None quando cancelado."""
+        extensoes = sorted(main.EXTENSOES) if main.EXTENSOES else [".mp4"]
+        janela = self.janela
+        if janela is not None and hasattr(janela, "create_file_dialog"):
+            try:
+                escolha = janela.create_file_dialog(
+                    file_types=(
+                        "Vídeos (*.mp4 *.mkv *.mov)",
+                        "Todos os arquivos (*.*)",
+                    ),
+                )
+            except Exception:
+                escolha = None
+            if escolha:
+                # pywebview 6 devolve tupla de caminhos (ou None no cancelar).
+                valor = escolha[0] if isinstance(escolha, (tuple, list)) else escolha
+                return str(valor) if valor else None
+        # Fallback: tkinter (sempre disponível no Python do Windows).
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            raiz = tk.Tk()
+            raiz.withdraw()
+            raiz.attributes("-topmost", True)
+            try:
+                escolha = filedialog.askopenfilename(
+                    title="Escolha o vídeo",
+                    filetypes=[("Vídeos", " ".join(f"*{e}" for e in extensoes)),
+                               ("Todos os arquivos", "*.*")])
+            finally:
+                raiz.destroy()
+        except Exception:
+            return None
+        return escolha or None
+
+
 def abrir_janela() -> None:
     """Passo 75: sobe o servidor numa porta livre e abre a janela do
     Clipador. Sem `pywebview` (ou se ele falhar), abre no navegador."""
@@ -91,8 +156,12 @@ def abrir_janela() -> None:
         return
     try:
         # Passo 78: a janela abre maximizada (parâmetro do pywebview 5+).
-        webview.create_window("Clipador", url, width=1280, height=800,
-                              maximized=True)
+        # Passo 79: `js_api` dá à página o seletor nativo de arquivos
+        # (`window.pywebview.api.escolher_arquivo()`).
+        api = ApiNativa()
+        janela = webview.create_window("Clipador", url, width=1280, height=800,
+                                       maximized=True, js_api=api)
+        api.janela = janela
         webview.start()
     except Exception:
         # pywebview falhou (WebView2 ausente etc.): abre no navegador.

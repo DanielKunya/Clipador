@@ -22,6 +22,9 @@
       <label class="rotulo-campo" for="campo-arquivo">Arquivo</label>
       <input id="campo-arquivo" class="campo campo-arquivo" type="text"
              placeholder="Clique para escolher o arquivo de vídeo" readonly>
+      <!-- Passo 79: sem pywebview (navegador comum) o campo some e esta
+           lista dos arquivos de videos/ aparece no lugar. -->
+      <select id="lista-videos" class="campo campo-arquivo" hidden></select>
     </div>
 
     <div class="corpo-processamento">

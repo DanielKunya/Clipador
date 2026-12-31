@@ -7,6 +7,7 @@ primeira mudança (tolerância de 0.05 s); mudar textos marca
 origem "manual", nota 10 e status "aprovado"; DELETE só apaga corte manual.
 Não muda a lógica do pipeline — só lê e grava os mesmos JSON."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -56,6 +57,13 @@ STATUS_VALIDOS = ("pendente", "aprovado", "descartado")
 
 PASTA_WEB = Path(__file__).resolve().parent / "web"
 
+# Passo 79: registro dos vídeos escolhidos pelo seletor nativo (o vídeo em si
+# NUNCA é copiado — lives são enormes; só o caminho vai para `dados/videos.json`
+# com um `id` estável). O registro só é feito por `janela.py` (seletor nativo):
+# nenhuma rota HTTP aceita caminho.
+PASTA_DADOS = Path("dados")
+ARQUIVO_VIDEOS = PASTA_DADOS / "videos.json"
+
 
 class CorpoPatch(BaseModel):
     """Passo 66: campos que o PATCH de um corte aceita (só os enviados).
@@ -88,10 +96,85 @@ class CorpoFalas(BaseModel):
     texto: str
 
 
+def _id_do_caminho(caminho: Path) -> str:
+    """Passo 79: `id` estável do vídeo — sha1 do caminho absoluto (12 chars).
+    O mesmo arquivo sempre gera o mesmo id, mesmo em outro dia."""
+    absoluto = str(Path(caminho).resolve()).lower()
+    return hashlib.sha1(absoluto.encode("utf-8")).hexdigest()[:12]
+
+
+def _ler_registro() -> list[dict]:
+    """Passo 79: lê `dados/videos.json` (lista vazia se não existe ou está
+    corrompido — o registro se reconstrói quando o usuário escolher de novo)."""
+    caminho = ARQUIVO_VIDEOS
+    if not caminho.is_file():
+        return []
+    try:
+        dados = ler_json(caminho)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(dados, list):
+        return []
+    return [entrada for entrada in dados if isinstance(entrada, dict)]
+
+
+def registrar_video(caminho: str | Path) -> dict:
+    """Passo 79: registra o caminho de um vídeo escolhido no seletor nativo.
+    NÃO copia o arquivo: grava caminho, nome e um `id` em `dados/videos.json`.
+    Caminhos repetidos não viram registros duplicados. Devolve
+    {id, nome, caminho, tem_cortes}; `ValueError` quando o caminho não é um
+    vídeo válido (não existe ou extensão fora de `main.EXTENSOES`)."""
+    video = Path(caminho)
+    if (not video.is_file()
+            or video.suffix.lower() not in main.EXTENSOES):
+        raise ValueError(f"Arquivo de vídeo inválido: {caminho}")
+    registro = _ler_registro()
+    caminho_absoluto = str(video.resolve())
+    for entrada in registro:
+        caminho_reg = entrada.get("caminho")
+        if caminho_reg and str(Path(caminho_reg)).lower() == caminho_absoluto.lower():
+            # Já registrado: devolve o mesmo id (sem duplicar).
+            video_registrado = Path(caminho_reg)
+            return {
+                "id": entrada.get("id") or _id_do_caminho(video_registrado),
+                "nome": video_registrado.name,
+                "caminho": caminho_reg,
+                "tem_cortes": (pasta_do_video(video_registrado)
+                               / "cortes.json").exists(),
+            }
+    entrada = {
+        "id": _id_do_caminho(video),
+        "nome": video.name,
+        "caminho": caminho_absoluto,
+    }
+    registro.append(entrada)
+    PASTA_DADOS.mkdir(parents=True, exist_ok=True)
+    salvar_json(ARQUIVO_VIDEOS, registro)
+    return {
+        "id": entrada["id"],
+        "nome": video.name,
+        "caminho": caminho_absoluto,
+        "tem_cortes": (pasta_do_video(video) / "cortes.json").exists(),
+    }
+
+
 def _video_ou_404(nome: str) -> tuple[Path, Path]:
     """Passo 66: `{nome}` só pode ser um arquivo que existe em `videos/`
     (sem caminho atravessando pastas). Devolve (caminho do vídeo, pasta de
-    saída) ou levanta 404."""
+    saída) ou levanta 404.
+    Passo 79: `{nome}` também pode ser o `id` (ou o nome) de um vídeo
+    registrado pelo seletor nativo — nesse caso usa o caminho absoluto do
+    registro (o arquivo Some -> 404). Sem registro, mantém o comportamento
+    antigo (`videos/{nome}`)."""
+    # Passo 79: tenta resolver pelo registro (id ou nome exato).
+    for entrada in _ler_registro():
+        if nome == entrada.get("id") or nome == entrada.get("nome"):
+            caminho = entrada.get("caminho")
+            if not caminho or not Path(caminho).is_file():
+                raise HTTPException(status_code=404,
+                                    detail=f"Vídeo não encontrado: {nome}")
+            video = Path(caminho)
+            return video, pasta_do_video(video)
     if (not nome or "/" in nome or "\\" in nome
             or nome in (".", "..") or Path(nome).name != nome):
         raise HTTPException(status_code=404, detail="Vídeo não encontrado.")
