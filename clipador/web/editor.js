@@ -22,6 +22,17 @@ const pilhaDesfazer = [];
 let textosGravados = { titulo: "", descricao: "", tags: "" };
 /* Passo 81: fala em edição (índice ou -1) e elemento textarea usado. */
 let falaEmEdicao = -1;
+/* Passo 82: linha do tempo — janela de tempo mostrada ({inicio, fim} ou
+   null para recalcular), arrasto de alça em curso e referências dos
+   elementos já desenhados (para mover sem recriar as miniaturas). */
+let janelaLinha = null;
+let arrastoLinha = null;
+let ltRefs = null;
+let ultimaSolturaLinha = 0;
+const LT_LARGURA_QUADRO = 80; /* px de cada miniatura de fundo. */
+const LT_ENCAIXE = 0.3;       /* s: encaixe em pausa de fala (Alt desliga). */
+const LT_LIMITE_MIN = 3;      /* s: duração mínima do clipe. */
+const LT_LIMITE_MAX = 180;    /* s: duração máxima do clipe. */
 
 /* ---------- utilidades ---------- */
 
@@ -125,6 +136,9 @@ function selecionarCorte(indice) {
   document.getElementById("campo-motivo").value =
       corte.motivo_usuario || "";
   atualizarFalas();
+  // Passo 82: a linha do tempo recalcula a janela em torno do novo clipe.
+  janelaLinha = null;
+  desenharLinhaDoTempo();
 }
 
 /* Passo 81: marcações marcadas agora nos checkboxes. */
@@ -359,6 +373,291 @@ function salvarCorrecaoDeFala(indice, texto) {
     .then(function () { atualizarFalas(); });
 }
 
+/* ---------- linha do tempo (Passo 82) ---------- */
+
+/* Passo 82: duração total conhecida (transcricao.json ou o próprio vídeo). */
+function duracaoTotalLinha() {
+  if (transcricaoEditor.duracao) {
+    return transcricaoEditor.duracao;
+  }
+  const video = document.getElementById("video-editor");
+  if (video && isFinite(video.duration) && video.duration > 0) {
+    return video.duration;
+  }
+  return null;
+}
+
+/* Passo 82 item 2: a janela vai do `inicio - M` ao `fim + M`, com
+   M = max(60, fim - inicio) — sempre há espaço para esticar. Encostada
+   nas bordas do vídeo, a janela desliza para caber. */
+function calcularJanelaLinha(corte) {
+  const m = Math.max(60, corte.fim - corte.inicio);
+  let inicio = corte.inicio - m;
+  let fim = corte.fim + m;
+  const dur = duracaoTotalLinha();
+  if (inicio < 0) {
+    fim -= inicio;
+    inicio = 0;
+  }
+  if (dur != null && fim > dur) {
+    inicio -= fim - dur;
+    fim = dur;
+    if (inicio < 0) {
+      inicio = 0;
+    }
+  }
+  return { inicio: inicio, fim: fim };
+}
+
+/* Passo 82 item 4: encaixa em pausa de fala (borda entre segmentos) até
+   0,3 s; com Alt pressionado o encaixe fica desligado. */
+function encaixarPausa(segundos, alt) {
+  if (alt) {
+    return segundos;
+  }
+  let melhor = segundos;
+  let distancia = LT_ENCAIXE;
+  for (const seg of transcricaoEditor.segmentos) {
+    for (const borda of [seg.inicio, seg.fim]) {
+      const d = Math.abs(borda - segundos);
+      if (d <= distancia) {
+        distancia = d;
+        melhor = borda;
+      }
+    }
+  }
+  return melhor;
+}
+
+/* Passo 82: converte um segundo em porcentagem da largura da trilha. */
+function pctSegundo(segundos) {
+  const span = janelaLinha.fim - janelaLinha.inicio;
+  return ((segundos - janelaLinha.inicio) / span) * 100;
+}
+
+/* Passo 82: converte um X de tela em segundos da janela. */
+function xParaSegundosLinha(clientX) {
+  const rect = ltRefs.trilha.getBoundingClientRect();
+  const frac = (clientX - rect.left) / rect.width;
+  return janelaLinha.inicio + frac * (janelaLinha.fim - janelaLinha.inicio);
+}
+
+/* Passo 82: converte um segundo em X relativo à trilha (px). */
+function segundosParaX(segundos) {
+  const rect = ltRefs.trilha.getBoundingClientRect();
+  return (pctSegundo(segundos) / 100) * rect.width;
+}
+
+/* Passo 82: desenha a linha do tempo do clipe selecionado — fundo de
+   miniaturas (quadros de 160px), região externa escurecida, o clipe
+   claro com as alças `<` e `>` de 24px. */
+function desenharLinhaDoTempo() {
+  const lt = document.getElementById("linha-do-tempo");
+  if (!lt) {
+    return;
+  }
+  lt.replaceChildren(); // limpa sem innerHTML
+  ltRefs = null;
+  if (indiceSelecionado < 0 || indiceSelecionado >= cortesEditor.length) {
+    return;
+  }
+  const corte = cortesEditor[indiceSelecionado];
+  if (!janelaLinha) {
+    janelaLinha = calcularJanelaLinha(corte);
+  }
+  const largura = lt.clientWidth || 0;
+  if (largura <= 0 || janelaLinha.fim <= janelaLinha.inicio) {
+    return;
+  }
+  const trilha = document.createElement("div");
+  trilha.className = "lt-trilha";
+  // Fundo de miniaturas: um quadro a cada LT_LARGURA_QUADRO pixels.
+  const n = Math.max(1, Math.ceil(largura / LT_LARGURA_QUADRO));
+  const passo = (janelaLinha.fim - janelaLinha.inicio) / n;
+  for (let i = 0; i < n; i += 1) {
+    const t = janelaLinha.inicio + (i + 0.5) * passo;
+    const img = document.createElement("img");
+    img.className = "lt-quadro";
+    img.alt = "";
+    img.draggable = false;
+    img.src = baseApiEditor() + "/quadro?t=" + t.toFixed(1);
+    img.style.left = (i * 100 / n) + "%";
+    img.style.width = (100 / n) + "%";
+    trilha.appendChild(img);
+  }
+  // Fora do clipe fica escurecido; o clipe fica claro.
+  const escuroEsq = document.createElement("div");
+  escuroEsq.className = "lt-escuro lt-escuro-esq";
+  const escuroDir = document.createElement("div");
+  escuroDir.className = "lt-escuro lt-escuro-dir";
+  trilha.appendChild(escuroEsq);
+  trilha.appendChild(escuroDir);
+  // Caixa do clipe + alças de 24px.
+  const caixa = document.createElement("div");
+  caixa.className = "lt-clipe";
+  const alcaIni = document.createElement("div");
+  alcaIni.className = "lt-alca lt-alca-esq";
+  alcaIni.textContent = "<";
+  const alcaFim = document.createElement("div");
+  alcaFim.className = "lt-alca lt-alca-dir";
+  alcaFim.textContent = ">";
+  caixa.appendChild(alcaIni);
+  caixa.appendChild(alcaFim);
+  trilha.appendChild(caixa);
+  lt.appendChild(trilha);
+  alcaIni.addEventListener("pointerdown", function (evento) {
+    iniciarArrastoLinha(evento, "inicio");
+  });
+  alcaFim.addEventListener("pointerdown", function (evento) {
+    iniciarArrastoLinha(evento, "fim");
+  });
+  // Passo 82 item 6: clicar na trilha move o vídeo.
+  trilha.addEventListener("click", aoClicarNaLinha);
+  ltRefs = { trilha: trilha, escuroEsq: escuroEsq, escuroDir: escuroDir,
+             caixa: caixa };
+  posicionarClipeNaLinha();
+}
+
+/* Passo 82: reposiciona escurecido, caixa e alças conforme os tempos
+   atuais do corte (usado durante o arrasto — a janela não se move). */
+function posicionarClipeNaLinha() {
+  if (!ltRefs || !janelaLinha || indiceSelecionado < 0) {
+    return;
+  }
+  const corte = cortesEditor[indiceSelecionado];
+  const iniPct = pctSegundo(corte.inicio);
+  const fimPct = pctSegundo(corte.fim);
+  ltRefs.escuroEsq.style.width = iniPct + "%";
+  ltRefs.escuroDir.style.left = fimPct + "%";
+  ltRefs.escuroDir.style.width = Math.max(0, 100 - fimPct) + "%";
+  ltRefs.caixa.style.left = iniPct + "%";
+  ltRefs.caixa.style.width = Math.max(0, fimPct - iniPct) + "%";
+}
+
+/* Passo 82 item 4: começa o arrasto de uma alça (`inicio` ou `fim`). */
+function iniciarArrastoLinha(evento, qual) {
+  evento.preventDefault();
+  evento.stopPropagation();
+  if (indiceSelecionado < 0 || !ltRefs) {
+    return;
+  }
+  arrastoLinha = { alca: qual };
+  const aoMover = function (e) {
+    moverArrastoLinha(e);
+  };
+  const aoSoltar = function () {
+    document.removeEventListener("pointermove", aoMover);
+    document.removeEventListener("pointerup", aoSoltar);
+    soltarArrastoLinha();
+  };
+  document.addEventListener("pointermove", aoMover);
+  document.addEventListener("pointerup", aoSoltar);
+}
+
+/* Passo 82 item 4: durante o arrasto, a alça muda início/fim (encaixando
+   em pausa até 0,3 s, limites de 3 a 180 s) e o vídeo mostra o quadro
+   daquele ponto; a janela NÃO se move. */
+function moverArrastoLinha(evento) {
+  if (!arrastoLinha || indiceSelecionado < 0 || !ltRefs) {
+    return;
+  }
+  const corte = cortesEditor[indiceSelecionado];
+  const t = encaixarPausa(xParaSegundosLinha(evento.clientX), evento.altKey);
+  const dur = duracaoTotalLinha();
+  if (arrastoLinha.alca === "inicio") {
+    const minimo = Math.max(0, corte.fim - LT_LIMITE_MAX);
+    const maximo = corte.fim - LT_LIMITE_MIN;
+    corte.inicio = Math.min(Math.max(t, minimo), maximo);
+  } else {
+    const minimo = corte.inicio + LT_LIMITE_MIN;
+    let maximo = corte.inicio + LT_LIMITE_MAX;
+    if (dur != null) {
+      maximo = Math.min(maximo, dur);
+    }
+    corte.fim = Math.min(Math.max(t, minimo), maximo);
+  }
+  // O vídeo mostra o quadro do ponto arrastado.
+  const video = document.getElementById("video-editor");
+  if (video) {
+    try {
+      video.currentTime = arrastoLinha.alca === "inicio"
+          ? corte.inicio : corte.fim;
+    } catch (erro) { /* metadados ainda não carregados */ }
+  }
+  posicionarClipeNaLinha();
+}
+
+/* Passo 82 item 5: ao soltar, salva os tempos; se a alça ficou a menos
+   de 10% da beirada da janela, recentraliza (nova janela em torno do
+   clipe). */
+function soltarArrastoLinha() {
+  if (!arrastoLinha || indiceSelecionado < 0) {
+    arrastoLinha = null;
+    return;
+  }
+  const alca = arrastoLinha.alca;
+  arrastoLinha = null;
+  ultimaSolturaLinha = Date.now();
+  const corte = cortesEditor[indiceSelecionado];
+  const inicio = Math.round(corte.inicio * 10) / 10;
+  const fim = Math.round(corte.fim * 10) / 10;
+  fetch(baseApiEditor() + "/cortes/" + corte.id, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ inicio: inicio, fim: fim }),
+  })
+    .then(function (resposta) { return resposta.json(); })
+    .then(function (atualizado) {
+      cortesEditor[indiceSelecionado] = atualizado;
+      renderizarListaClipes();
+      if (ltRefs) {
+        const rect = ltRefs.trilha.getBoundingClientRect();
+        const x = segundosParaX(alca === "inicio" ? atualizado.inicio
+                                                  : atualizado.fim);
+        if (x < rect.width * 0.1 || x > rect.width * 0.9) {
+          janelaLinha = null; // recentraliza em torno do clipe
+          desenharLinhaDoTempo();
+        }
+      }
+    })
+    .catch(function () { /* servidor fora; mantém o preview local */ });
+}
+
+/* Passo 82 item 6: clicar na trilha move o vídeo para aquele ponto
+   (ignora cliques em alças e o clique que segue um arrasto). */
+function aoClicarNaLinha(evento) {
+  if (Date.now() - ultimaSolturaLinha < 250) {
+    return;
+  }
+  if (evento.target && evento.target.closest &&
+      evento.target.closest(".lt-alca")) {
+    return;
+  }
+  const video = document.getElementById("video-editor");
+  if (!video || !ltRefs) {
+    return;
+  }
+  const t = Math.max(0, xParaSegundosLinha(evento.clientX));
+  try {
+    video.currentTime = t;
+  } catch (erro) { /* metadados ainda não carregados */ }
+}
+
+/* Passo 82 item 6: a reprodução para no fim do clipe. */
+function pararNoFimDoClipe() {
+  if (indiceSelecionado < 0) {
+    return;
+  }
+  const video = document.getElementById("video-editor");
+  if (!video || video.paused) {
+    return;
+  }
+  const corte = cortesEditor[indiceSelecionado];
+  if (corte && video.currentTime >= corte.fim) {
+    video.pause();
+  }
+}
+
 /* ---------- atalhos ---------- */
 
 /* Passo 81 item 8: espaço toca/pausa, A aprova, D desaprova, Ctrl+Z
@@ -471,7 +770,18 @@ document.addEventListener("DOMContentLoaded", function () {
   const video = document.getElementById("video-editor");
   if (video) {
     // Passo 81 item 6: as falas acompanham o vídeo.
-    video.addEventListener("timeupdate", atualizarFalas);
+    // Passo 82 item 6: a reprodução para no fim do clipe.
+    video.addEventListener("timeupdate", function () {
+      atualizarFalas();
+      pararNoFimDoClipe();
+    });
   }
   document.addEventListener("keydown", aoDigitarAtalho);
+  // Passo 82: com a janela redimensionada, as miniaturas são rearranjadas.
+  window.addEventListener("resize", function () {
+    const tela = document.getElementById("tela-editor");
+    if (tela && !tela.hidden) {
+      desenharLinhaDoTempo();
+    }
+  });
 });

@@ -33,6 +33,9 @@ from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salv
 _TRAVA = threading.Lock()
 # Passo 67: gerar o proxy uma única vez mesmo com pedidos concorrentes.
 _TRAVA_PROXY = threading.Lock()
+# Passo 82: os quadros da linha do tempo rodam `ffmpeg -ss t -frames:v 1`;
+# no máximo dois por vez (arrastar as alças dispara vários pedidos).
+_SEM_QUADROS = threading.Semaphore(2)
 # Passo 73: subprocesso do pipeline por vídeo ("Processar") — no máximo um
 # rodando por vídeo; o dicionário guarda o último Popen (código de saída
 # depois de terminar) para a rota /processamento responder.
@@ -456,6 +459,48 @@ def _midia_para_serve(video: Path, pasta: Path) -> Path:
     return proxy
 
 
+def _quadro_para_serve(video: Path, pasta: Path, t: float) -> Path:
+    """Passo 82: um quadro do vídeo em JPG de 160px de largura, em cache em
+    `saida/<nome>/quadros_linha/` (um arquivo por tempo, já arredondado a
+    0,1 s). No máximo dois `ffmpeg` por vez. O tempo nunca é negativo e,
+    quando a duração se conhece (transcricao.json), não passa do fim."""
+    t = max(0.0, float(t))
+    duracao = None
+    caminho_transcricao = pasta / "transcricao.json"
+    if caminho_transcricao.exists():
+        try:
+            valor = ler_json(caminho_transcricao).get("duracao")
+            if isinstance(valor, (int, float)) and valor > 0:
+                duracao = float(valor)
+        except (OSError, ValueError):
+            pass
+    if duracao is not None:
+        t = min(t, max(0.0, duracao - 0.1))
+    t = round(t, 1)
+    pasta_quadros = pasta / "quadros_linha"
+    caminho = pasta_quadros / f"quadro_{t:.1f}.jpg"
+    if caminho.exists():
+        return caminho
+    with _SEM_QUADROS:
+        if not caminho.exists():
+            pasta_quadros.mkdir(parents=True, exist_ok=True)
+            tmp = pasta_quadros / f"tmp_{t:.1f}_{threading.get_ident()}.jpg"
+            args = ["ffmpeg", "-y", "-ss", f"{t:.1f}", "-i", str(video),
+                    "-frames:v", "1", "-vf", "scale=160:-2", "-q:v", "5",
+                    str(tmp)]
+            try:
+                subprocess.run(args, check=True, capture_output=True)
+                if not tmp.is_file():
+                    raise subprocess.SubprocessError("quadro não gerado")
+                tmp.replace(caminho)
+            except (OSError, subprocess.SubprocessError) as erro:
+                tmp.unlink(missing_ok=True)
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Não consegui gerar o quadro em {t:.1f}s: {erro}")
+    return caminho
+
+
 def _picos_de_wav(caminho: Path) -> list[float]:
     """Passo 67: um pico por janela de 0,1 s a partir do `audio.wav` (mono
     16 kHz), normalizado entre 0 e 1."""
@@ -624,6 +669,16 @@ def criar_app() -> FastAPI:
         picos = _picos_de_wav(audio_wav)
         salvar_json(caminho, picos)
         return picos
+
+    @app.get("/api/videos/{nome}/quadro")
+    def quadro(nome: str, t: float):
+        """Passo 82: um JPG de 160px do vídeo no tempo `t`, em cache em
+        `saida/<nome>/quadros_linha/` (no máximo dois `ffmpeg` por vez).
+        A linha do tempo usa o quadro como fundo e mostra o quadro do
+        ponto arrastado."""
+        video, pasta = _video_ou_404(nome)
+        caminho = _quadro_para_serve(video, pasta, t)
+        return FileResponse(caminho, media_type="image/jpeg")
 
     @app.post("/api/videos/{nome}/processar", status_code=202)
     def processar(nome: str):

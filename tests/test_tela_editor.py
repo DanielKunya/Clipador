@@ -61,3 +61,12 @@ def test_editor_usa_as_rotas_existentes():
     assert "/transcricao" in js
     assert "/falas/" in js
     assert "/midia" in js
+
+
+def test_editor_linha_do_tempo_usa_a_rota_quadro():
+    # Passo 82: a linha do tempo busca os quadros de fundo em /quadro.
+    js = _ler(PASTA_WEB / "editor.js")
+    assert "/quadro?t=" in js
+    # Limites de duração do Passo 82 (3 a 180 s) ficam no frontend.
+    assert "LT_LIMITE_MIN = 3" in js
+    assert "LT_LIMITE_MAX = 180" in js

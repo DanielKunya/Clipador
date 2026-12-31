@@ -415,3 +415,80 @@ select.campo-arquivo {
   font: inherit;
   resize: vertical;
 }
+
+/* --- Passo 82: linha do tempo (miniaturas + clipe + alças) --- */
+
+.lt-trilha {
+  position: relative;
+  height: 100%;
+  margin: 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #101114;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lt-quadro {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Fora do clipe fica escurecido; o clipe fica claro. */
+.lt-escuro {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.lt-escuro-esq {
+  left: 0;
+  width: 0;
+}
+
+.lt-escuro-dir {
+  left: 100%;
+  width: 0;
+}
+
+.lt-clipe {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  left: 0;
+  width: 0;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  border-radius: 4px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* Alças de 24px nas beiradas do clipe. */
+.lt-alca {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--texto);
+  font-size: 14px;
+  cursor: ew-resize;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.lt-alca-esq {
+  left: 0;
+}
+
+.lt-alca-dir {
+  right: 0;
+}
