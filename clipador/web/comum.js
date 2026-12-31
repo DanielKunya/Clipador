@@ -19,11 +19,23 @@ function setTexto(el, texto) {
   el.textContent = texto;
 }
 
-/* Chamado pelo botão "Fechar" das duas telas: encerra o servidor e o
-   pipeline (rota /api/encerrar do Passo 75). */
+/* Passo 85: chamado só pelo botão "Fechar" da tela de processamento —
+   encerra o programa de vez: o servidor, o `main.py` do pipeline e os
+   ffmpeg (rota /api/encerrar do Passo 75; o `taskkill /T /F` leva a árvore
+   inteira junto, incluindo ffmpeg órfão de exportação ou proxy). */
 function pedirParaEncerrar() {
   fetch("/api/encerrar", { method: "POST" })
     .catch(function () { /* o servidor pode já ter ido; tudo bem */ });
+}
+
+/* Passo 85: "Fechar" no editor NÃO encerra nada — volta para a tela de
+   processamento (o servidor continua no ar). `processamento.js`
+   re-renderiza o estado atual via `aoVoltarProcessamento()`. */
+function fecharEditor() {
+  mostrarTela("tela-processamento");
+  if (typeof aoVoltarProcessamento === "function") {
+    aoVoltarProcessamento();
+  }
 }
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -42,6 +54,7 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
   if (btnEditor) {
-    btnEditor.addEventListener("click", pedirParaEncerrar);
+    // Passo 85: no editor, "Fechar" volta para a tela de processamento.
+    btnEditor.addEventListener("click", fecharEditor);
   }
 });

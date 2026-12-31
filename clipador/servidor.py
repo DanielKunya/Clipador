@@ -629,15 +629,20 @@ def _matar_pid(pid: int) -> None:
 
 
 def encerrar_servidor() -> None:
-    """Passo 75: mata o pipeline (o `main.py` em andamento leva os ffmpeg
-    filhos) e o próprio servidor. O POST /api/encerrar chama com atraso para a
-    página receber a resposta; fechar a janela do Clipador mata a árvore do
-    servidor direto no `janela.py` (mesmo `taskkill /T /F`)."""
+    """Passo 75/85: mata o pipeline (o `main.py` em andamento leva os ffmpeg
+    filhos), o próprio servidor e os ffmpeg que ele lançou direto (proxy,
+    quadro, exportação — sem isso o `os._exit` os deixaria órfãos). O POST
+    /api/encerrar chama com atraso para a página receber a resposta; fechar a
+    janela do Clipador mata a árvore do servidor direto no `janela.py`
+    (mesmo `taskkill /T /F`)."""
     with _TRAVA_PROCESSOS:
         pids = [proc.pid for proc in _PROCESSOS.values()
                 if proc.poll() is None]
     for pid in pids:
         _matar_pid(pid)
+    # Passo 85: a própria árvore do servidor vai junto (taskkill /T /F leva
+    # todos os descendentes; fora do Windows, SIGKILL em nós mesmos).
+    _matar_pid(os.getpid())
     os._exit(0)
 
 

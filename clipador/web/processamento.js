@@ -252,6 +252,45 @@ function pararSondagem() {
   }
 }
 
+/* Passo 85: chamado pelo "Fechar" do editor (`fecharEditor`, em comum.js)
+   quando a tela volta para cá. Mostra o estado atual (etapas + log) SEM
+   abrir o editor de novo — se o processamento já terminou, a tela fica
+   como está; se ainda roda, retoma a sondagem de 1 segundo. */
+function aoVoltarProcessamento() {
+  if (!videoAcompanhado) {
+    return; // nada acompanhando (ex.: chegou pela lista de vídeos)
+  }
+  const url = "/api/videos/" +
+              encodeURIComponent(videoAcompanhado.id) + "/processamento";
+  fetch(url)
+    .then(function (resposta) { return resposta.json(); })
+    .then(function (estado) {
+      window.processamentoAtivo = estado.processando;
+      renderizarEtapas(estado);
+      mostrarLog(estado.linhas);
+      if (estado.processando) {
+        esconderAviso();
+        if (intervaloSondagem === null) {
+          comecarSondagem();
+        }
+        return;
+      }
+      pararSondagem();
+      if (estado.codigo !== null && estado.codigo !== 0) {
+        ultimoErro = estado.aviso ||
+                     "O processamento terminou com erro.";
+        mostrarAviso(ultimoErro, true);
+        return;
+      }
+      if (estado.etapa === "concluido") {
+        // Já existem cortes (foi por isso que o editor abriu antes);
+        // aqui a tela só fica marcada como concluída, sem voltar ao editor.
+        esconderAviso();
+      }
+    })
+    .catch(function () { /* servidor fora do ar; nada a atualizar */ });
+}
+
 /* Passo 80: "Tentar de novo" — roda o pipeline outra vez (main.py continua
    de onde parou, pelo progresso.json) e volta a sondar. */
 function tentarDeNovo() {

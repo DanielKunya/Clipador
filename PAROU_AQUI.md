@@ -1,46 +1,42 @@
 # PAROU AQUI — ponto de parada (31/12/2026)
 
 ## Estado geral
-- **Passos 76–84: CONCLUÍDOS**, todos commitados e no GitHub (`origin/master`).
-- HEAD: `e70f3e1` — "Passo84: Concluir exporta aprovados com compilado vertical em prontos/ ..."
-- Testes: **356 passed** (`$env:PYTHONIOENCODING="utf-8"; .\.venv\Scripts\python.exe -m pytest -q`).
+- **Passos 76–85: CONCLUÍDOS**, todos commitados e no GitHub (`origin/master`).
+- Testes: **361 passed** (`$env:PYTHONIOENCODING="utf-8"; .\.venv\Scripts\python.exe -m pytest -q`).
 - `node --check` OK nos 3 JS (`editor.js`, `comum.js`, `processamento.js`).
-- Árvore de trabalho limpa (só este arquivo de nota por fora).
-- Passo 86 (apagar `app.py`/`revisar.py`/Gradio) continua **BLOQUEADO** até o usuário aprovar a nova tela.
+- Passo 86 (apagar `app.py`/`revisar.py`/Gradio) continua **BLOQUEADO** até o
+  usuário aprovar a nova tela. **Não apagar nada ainda.**
 
-## O que o Passo 84 fez (commit e70f3e1)
-- `compilar.py`: nova função `juntar_verticais(prontos)` — pega `corte_*.mp4`
-  (sufixo numérico; ignora `.tmp.mp4` sobrado), unifica cada um em
-  `prontos/unificados/parte_NNN.mkv` (`-c:v copy -c:a pcm_s16le -ar 48000 -ac 2`)
-  e junta em `prontos/compilado.mp4` (`-f concat -safe 0 -c:v copy -c:a aac -b:a 192k`).
-  Padrão Passo 27 (.tmp → tamanho > 0 → replace). Vazio → `ValueError`.
-- `servidor.py`: `_executar_exportacao` chama `compilar.juntar_verticais`
-  (guard: só se existir `corte_*.mp4`); erro vira `"Compilado: {erro}"` em
-  `estado["erros"]` sem parar os clipes.
-- Frontend (`editor.js` + `index.html` + `estilo.css`): botão "Concluir"
-  (`concluirExportacao`) — confirma "N clipes sem decisão não serão
-  exportados. Continuar?" via `window.confirm`; POST `/exportar`; sondagem
-  ~1 s mostrando "N de M" + erros por clipe em `#exportar-status`;
-  `#btn-abrir-pasta` revelado no fim (POST `/abrir-pasta`);
-  `restaurarExportacao()` retoma o status ao abrir o editor.
-- Testes: `tests/test_passo84_concluir.py` (5 unitários de
-  `juntar_verticais` com `subprocess.run` falso + 3 de fiação no servidor);
-  fixture `exportacoes` e o teste de erro por clipe em `test_servidor.py`
-  agora patcheiam `compilar.juntar_verticais`; checagem estática nova em
-  `test_tela_editor.py`.
+## O que o Passo 85 fez
+- `web/comum.js`: "Fechar" **no editor** agora chama `fecharEditor()` —
+  volta para a tela de processamento (`mostrarTela("tela-processamento")`)
+  e engatilha `aoVoltarProcessamento()` se existir; **NÃO** encerra nada.
+  "Fechar" **na tela de processamento** continua igual: confirmação quando
+  `window.processamentoAtivo` e depois `pedirParaEncerrar()`
+  (POST `/api/encerrar`).
+- `web/processamento.js`: nova função `aoVoltarProcessamento()` —
+  re-renderiza etapas/log do estado atual **sem** abrir o editor de novo
+  (nada de `terminarComSucesso`/`abrirTelaEditor` aqui); se o processamento
+  ainda roda, retoma `comecarSondagem()`; se falhou, mostra o aviso com os
+  botões; se concluiu, só esconde o aviso.
+- `servidor.py`: `encerrar_servidor()` agora mata também a própria árvore
+  (`_matar_pid(os.getpid())`) antes do `os._exit(0)` — no Windows o
+  `taskkill /T /F` leva os ffmpeg lançados direto pelo servidor (proxy,
+  quadro, exportação) que antes ficariam órfãos.
+- Testes: novo `tests/test_passo85_fechar.py` (2 de encerrar com árvore
+  própria + 3 estáticos de JS); asserção de `test_janela.py`
+  `test_encerrar_servidor_mata_vivos_e_sai` atualizada para
+  `kills == [11, os.getpid()]`.
 
-## Próximo passo: 85 — semântica do "Fechar"
-Spec (arquivo de tarefas, L109–110):
-- "Fechar" **no editor** → volta para a tela de processamento (não encerra).
-- "Fechar" **na tela de processamento** → sai do programa de vez.
-- Sair tem que encerrar: o servidor, o `main.py` (pipeline) e qualquer
-  `ffmpeg` órfão.
-- Alvos prováveis: `clipador/web/comum.js` (hoje os dois botões chamam
-  `pedirParaEncerrar()` → POST `/api/encerrar`), rota `/api/encerrar` e
-  `_PROCESSOS`/threads em `clipador/servidor.py`, e `clipador/janela.py`
-  (como o pywebview fecha/avisa). Verificar o que `/api/encerrar` já faz
-  (Passo 75) antes de mexer.
-- Depois: pytest verde → commit `Passo85: ...` (sem acento) → push.
+## Próximo passo: 86 — limpeza (SÓ COM APROVAÇÃO DO USUÁRIO)
+Spec (L112–113): apagar `app.py`, `revisar.py`, Gradio do `requirements.txt`
+e do CI, e atualizar o README. **Só depois que o usuário aprovar a tela
+nova** — ele vai testar a build e voltar com correções/aprovação.
+Ao aprovar: apagar os arquivos, remover `gradio` de `requirements.txt`,
+ajustar o workflow do CI (`.github/workflows/`), reescrever o README para a
+interface nova (pywebview + FastAPI, sem Gradio), apagar os testes que cobrem
+`app.py`/`revisar.py` (`tests/test_app.py` e similares — conferir antes),
+pytest verde → commit `Passo86: ...` → push.
 
 ## Lembretes importantes
 - UMA etapa por vez, em ordem; ler os arquivos antes de editar; mudar só o

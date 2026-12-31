@@ -4,6 +4,7 @@ livre e abre com pywebview (ou no navegador, se faltar); fechar a janela ou
 servidor de verdade nem matam processo real: tudo é monkeypatch."""
 
 import inspect
+import os
 import socket
 import sys
 import time
@@ -129,7 +130,9 @@ def test_encerrar_servidor_mata_vivos_e_sai(monkeypatch):
     monkeypatch.setattr(servidor.os, "_exit",
                         lambda codigo: saida.update(codigo=codigo))
     servidor.encerrar_servidor()
-    assert kills == [11]
+    # Passo 85: depois do pipeline, a própria árvore do servidor vai junto
+    # (o `taskkill /T /F` leva os ffmpeg lançados direto por ele).
+    assert kills == [11, os.getpid()]
     assert saida == {"codigo": 0}
 
 
