@@ -70,3 +70,19 @@ def test_editor_linha_do_tempo_usa_a_rota_quadro():
     # Limites de duração do Passo 82 (3 a 180 s) ficam no frontend.
     assert "LT_LIMITE_MIN = 3" in js
     assert "LT_LIMITE_MAX = 180" in js
+
+
+def test_editor_prepara_o_video_com_aviso_na_tela():
+    # Passo 83: a página consulta /proxy antes de carregar o <video> e
+    # mostra "Preparando o vídeo… X%" no aviso sobre o vídeo; erro do
+    # <video> também aparece na tela.
+    html = _ler(PASTA_WEB / "index.html")
+    assert 'id="aviso-video"' in html
+    js = _ler(PASTA_WEB / "editor.js")
+    assert '"/proxy"' in js
+    assert "Preparando o vídeo" in js
+    assert 'addEventListener("error"' in js
+    assert "mostrarAvisoVideo" in js
+    # O aviso é um flex: precisa da trava de [hidden] (regra do projeto).
+    css = _ler(PASTA_WEB / "estilo.css")
+    assert ".aviso-video[hidden]" in css

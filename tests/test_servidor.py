@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
 from clipador import cortar, legendas, servidor  # noqa: E402
+from clipador import util  # noqa: E402
 from clipador.util import ler_json, salvar_json  # noqa: E402
 
 DURACAO_FAKE = 100.0
@@ -326,17 +327,36 @@ def test_midia_serve_o_original_quando_codec_ok(cliente, monkeypatch):
     assert resposta.content == b"video falso"
 
 
-def test_midia_gera_proxy_720p_quando_codec_ruim(cliente, tmp_path, monkeypatch):
+def test_midia_gera_proxy_720p_quando_codec_ruim(cliente, tmp_path,
+                                                 monkeypatch):
+    # Passo 83: a geração é em segundo plano — enquanto o proxy é criado,
+    # `/midia` devolve 503 ("Preparando o vídeo…"); quando fica pronto,
+    # serve o `proxy.mp4`.
+    # `tem_nvenc()` chamaria o FFmpeg de verdade (passando pelo Popen
+    # falso): fixa o caminho libx264.
+    monkeypatch.setattr(util, "tem_nvenc", lambda: False)
     monkeypatch.setattr(servidor, "_codec_e_navegavel", lambda video: False)
     monkeypatch.setattr(servidor.audio, "faixas_a_usar", lambda video: [0])
+    monkeypatch.setattr(servidor, "_PROXIES", {})
     chamadas = []
 
-    def falso_ffmpeg(args, **kwargs):
-        chamadas.append(args)
-        Path(args[-1]).write_bytes(b"proxy falso")
-        return subprocess.CompletedProcess(args, 0)
+    class PopenFalso:
+        def __init__(self, args, **kwargs):
+            chamadas.append(args)
+            self.args = args
+            self.stdout = iter([])
 
-    monkeypatch.setattr(servidor.subprocess, "run", falso_ffmpeg)
+        def wait(self):
+            Path(self.args[-1]).write_bytes(b"proxy falso")
+            return 0
+
+    monkeypatch.setattr(servidor.subprocess, "Popen", PopenFalso)
+    resposta = cliente.get("/api/videos/teste.mp4/midia")
+    assert resposta.status_code == 503
+    assert resposta.json()["detail"] == "Preparando o vídeo…"
+    estado = servidor._PROXIES["teste.mp4"]
+    estado["thread"].join(timeout=5)
+    assert not estado["thread"].is_alive()
     resposta = cliente.get("/api/videos/teste.mp4/midia")
     assert resposta.status_code == 200
     assert resposta.content == b"proxy falso"
@@ -345,7 +365,10 @@ def test_midia_gera_proxy_720p_quando_codec_ruim(cliente, tmp_path, monkeypatch)
     assert "scale=-2:720" in args
     # Passo 64: o mesmo filtro de áudio do audio.py.
     assert "aresample=async=1:first_pts=0" in args
-    assert "libx264" in args and "aac" in args
+    # Passo 83: o codec de vídeo vem de `util._args_codec()` (NVENC/x264).
+    for pedaco in util._args_codec():
+        assert pedaco in args
+    assert "aac" in args
     # Gerado uma única vez: a próxima resposta usa o proxy salvo.
     cliente.get("/api/videos/teste.mp4/midia")
     assert len(chamadas) == 1

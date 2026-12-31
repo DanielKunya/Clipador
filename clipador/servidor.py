@@ -9,6 +9,7 @@ Não muda a lógica do pipeline — só lê e grava os mesmos JSON."""
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -27,12 +28,17 @@ from clipador import audio, cortar, legendas, notas
 # num módulo próprio para sobreviver quando `revisar.py` for apagado.
 from clipador.regras import (mudou_tempos as _mudou_tempos,
                              redistribuir_palavras as _redistribuir_palavras)
-from clipador.util import duracao, ler_json, ler_progresso, pasta_do_video, salvar_json
+from clipador.util import (_args_codec, duracao, ler_json, ler_progresso,
+                           pasta_do_video, salvar_json)
 
 # Passo 66: um pedido por vez (escrita em cortes.json nunca concorre).
 _TRAVA = threading.Lock()
 # Passo 67: gerar o proxy uma única vez mesmo com pedidos concorrentes.
 _TRAVA_PROXY = threading.Lock()
+# Passo 83: proxies gerados em segundo plano — um registro por nome de vídeo
+# ({"thread": Thread, "valor": float|None}); a página mostra "Preparando o
+# vídeo… X%" lendo a rota /proxy.
+_PROXIES: dict[str, dict] = {}
 # Passo 82: os quadros da linha do tempo rodam `ffmpeg -ss t -frames:v 1`;
 # no máximo dois por vez (arrastar as alças dispara vários pedidos).
 _SEM_QUADROS = threading.Semaphore(2)
@@ -416,9 +422,40 @@ def _codec_e_navegavel(video: Path) -> bool:
     return video_codec == "h264" and audio_codec in (None, "aac")
 
 
-def _gerar_proxy(video: Path, destino: Path) -> None:
+def _duracao_conhecida(video: Path, pasta: Path) -> float | None:
+    """Passo 83: duração conhecida para o progresso do proxy — primeiro o
+    `transcricao.json`, depois o ffprobe. Sem nenhuma das duas, `None` (a
+    página mostra "Preparando o vídeo…" sem percentual)."""
+    caminho = pasta / "transcricao.json"
+    if caminho.exists():
+        try:
+            valor = ler_json(caminho).get("duracao")
+            if valor:
+                return float(valor)
+        except (OSError, ValueError):
+            pass
+    try:
+        resultado = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "json", str(video)],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace")
+        valor = (json.loads(resultado.stdout).get("format")
+                 or {}).get("duration")
+        if valor and valor != "N/A":
+            return float(valor)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _gerar_proxy(video: Path, destino: Path,
+                 progresso: dict | None = None) -> None:
     """Passo 67: transcodifica para 720p H.264/AAC com o filtro de áudio do
-    Passo 64 (mesmas faixas e filtro de `audio.py`)."""
+    Passo 64 (mesmas faixas e filtro de `audio.py`) e o codec de
+    `util._args_codec()` (Passo 83: NVENC quando há GPU, senão libx264).
+    Com `progresso`, lê `-progress pipe:1` e mantém `progresso["valor"]`
+    no percentual (0–99; quem chama completa com 100)."""
     args = ["ffmpeg", "-y", "-i", str(video), "-vf", "scale=-2:720"]
     faixas = audio.faixas_a_usar(video)
     if len(faixas) == 1:
@@ -430,33 +467,58 @@ def _gerar_proxy(video: Path, destino: Path) -> None:
                   f"aresample=async=1:first_pts=0,"
                   f"loudnorm=I=-14:TP=-1.5:LRA=11[a]")
         args += ["-filter_complex", filtro, "-map", "[a]"]
-    args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-             str(destino)]
-    subprocess.run(args, check=True)
+    args += [*_args_codec(), "-c:a", "aac", "-b:a", "128k",
+             "-movflags", "+faststart"]
+    if progresso is None:
+        args += [str(destino)]
+        subprocess.run(args, check=True)
+        return
+    args += ["-nostats", "-progress", "pipe:1", str(destino)]
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True,
+                            encoding="utf-8", errors="replace")
+    total = _duracao_conhecida(video, destino.parent)
+    try:
+        for linha in proc.stdout:
+            linha = linha.strip()
+            # `out_time_ms` do ffmpeg está em microssegundos (quirk antigo).
+            if linha.startswith("out_time_ms="):
+                micros = int(linha.split("=", 1)[1])
+                if total:
+                    progresso["valor"] = min(99.0, micros / 1e6 / total * 100)
+    finally:
+        codigo = proc.wait()
+    if codigo != 0:
+        raise subprocess.SubprocessError(f"ffmpeg devolveu o código {codigo}.")
 
 
-def _midia_para_serve(video: Path, pasta: Path) -> Path:
-    """Passo 67: escolhe o arquivo servido no player — o `proxy.mp4` 720p
-    quando o codec não é H.264/AAC em MP4 (gerado uma única vez) ou o próprio
-    vídeo. Se o proxy falhar, serve o original."""
-    proxy = pasta / "proxy.mp4"
-    if proxy.exists():
-        return proxy
-    if _codec_e_navegavel(video):
-        return video
+def _iniciar_proxy(video: Path, pasta: Path, nome: str) -> None:
+    """Passo 83: dispara a geração do `proxy.mp4` em segundo plano (uma
+    única vez — pedidos concorrentes dividem a mesma thread; tudo dentro da
+    trava para não haver janela com `thread` ainda `None`). Quando falha,
+    marca `erro` e para de tentar — o `/midia` passa a servir o original."""
     with _TRAVA_PROXY:
-        if proxy.exists():
-            return proxy
-        tmp = pasta / "proxy.tmp.mp4"
-        try:
-            _gerar_proxy(video, tmp)
-            tmp.replace(proxy)
-        except (OSError, subprocess.SubprocessError) as erro:
-            print(f"Proxy não gerado ({erro}); servindo o vídeo original.")
-            tmp.unlink(missing_ok=True)
-            return video
-    return proxy
+        estado = _PROXIES.get(nome)
+        if estado is not None and (estado["erro"]
+                                   or (estado["thread"] is not None
+                                       and estado["thread"].is_alive())):
+            return
+        estado = {"thread": None, "valor": None, "erro": False}
+        _PROXIES[nome] = estado
+
+        def _trabalho() -> None:
+            tmp = pasta / "proxy.tmp.mp4"
+            try:
+                _gerar_proxy(video, tmp, estado)
+                tmp.replace(pasta / "proxy.mp4")
+                estado["valor"] = 100.0
+            except (OSError, subprocess.SubprocessError) as erro:
+                print(f"Proxy não gerado ({erro}); servindo o vídeo original.")
+                estado["erro"] = True
+                tmp.unlink(missing_ok=True)
+
+        estado["thread"] = threading.Thread(target=_trabalho, daemon=True)
+        estado["thread"].start()
 
 
 def _quadro_para_serve(video: Path, pasta: Path, t: float) -> Path:
@@ -645,13 +707,47 @@ def criar_app() -> FastAPI:
 
     @app.get("/api/videos/{nome}/midia")
     def midia(nome: str):
-        """Passo 67: o arquivo de vídeo para o `<video>` do navegador.
+        """Passo 67/83: o arquivo de vídeo para o `<video>` do navegador.
         `FileResponse` responde a `Range` (status 206), então pular dentro
-        do vídeo funciona. Serve o proxy 720p quando o codec não é
-        H.264/AAC em MP4."""
+        do vídeo funciona. Serve o proxy 720p quando já existe, ou o
+        original quando o codec é H.264/AAC em MP4; senão 503 — o proxy é
+        gerado em segundo plano e a página mostra "Preparando o vídeo… X%"
+        (rota `/proxy`)."""
         video, pasta = _video_ou_404(nome)
-        caminho = _midia_para_serve(video, pasta)
-        return FileResponse(caminho, media_type="video/mp4")
+        proxy = pasta / "proxy.mp4"
+        if proxy.exists():
+            return FileResponse(proxy, media_type="video/mp4")
+        if _codec_e_navegavel(video):
+            return FileResponse(video, media_type="video/mp4")
+        _iniciar_proxy(video, pasta, nome)
+        estado = _PROXIES.get(nome) or {}
+        if estado.get("erro"):
+            # Geração do proxy falhou: serve o original com o que se tem —
+            # se o navegador não conseguir tocar, o erro do `<video>`
+            # aparece na tela (Passo 83).
+            return FileResponse(video, media_type="video/mp4")
+        raise HTTPException(status_code=503, detail="Preparando o vídeo…")
+
+    @app.get("/api/videos/{nome}/proxy")
+    def proxy(nome: str):
+        """Passo 83: estado da preparação do vídeo — `necessario` (o codec
+        não é H.264/AAC em MP4), `pronto` (já existe proxy ou não é preciso)
+        e `progresso` (0–100 enquanto gera em segundo plano). A página usa
+        isto para mostrar "Preparando o vídeo… X%" antes de carregar o
+        `<video>`."""
+        video, pasta = _video_ou_404(nome)
+        if (pasta / "proxy.mp4").exists():
+            return {"necessario": True, "pronto": True, "progresso": 100.0}
+        if _codec_e_navegavel(video):
+            return {"necessario": False, "pronto": True, "progresso": None}
+        _iniciar_proxy(video, pasta, nome)
+        estado = _PROXIES.get(nome) or {}
+        if estado.get("erro"):
+            # A geração falhou: a página carrega a mídia (o `/midia` serve o
+            # original) e, se o navegador não tocar, o erro aparece na tela.
+            return {"necessario": True, "pronto": True, "progresso": None}
+        return {"necessario": True, "pronto": False,
+                "progresso": estado.get("valor")}
 
     @app.get("/api/videos/{nome}/onda")
     def onda(nome: str):
@@ -1014,11 +1110,43 @@ def criar_app() -> FastAPI:
 app = criar_app()
 
 
+class _FiltroConnectionReset(logging.Filter):
+    """Passo 83: no logger `asyncio`, descarta apenas registros que mencionam
+    `ConnectionResetError` (o navegador fechando a conexão) — qualquer outro
+    registro continua sendo logado normalmente."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            mensagem = record.getMessage()
+        except Exception:  # mensagem com argumentos malformados
+            mensagem = ""
+        if "ConnectionResetError" in mensagem:
+            return False
+        if "ConnectionResetError" in (record.exc_text or ""):
+            return False
+        exc_info = record.exc_info
+        if (exc_info is not None
+                and isinstance(exc_info[0], type)
+                and issubclass(exc_info[0], ConnectionResetError)):
+            return False
+        return True
+
+
+def _instalar_filtro_asyncio() -> None:
+    """Passo 83: instala o filtro no logger `asyncio` (idempotente)."""
+    logger = logging.getLogger("asyncio")
+    for existente in logger.filters:
+        if isinstance(existente, _FiltroConnectionReset):
+            return
+    logger.addFilter(_FiltroConnectionReset())
+
+
 def iniciar(porta: int = 8765) -> None:
     """Passo 66: sobe o servidor em 127.0.0.1 (nunca em outra interface).
     Passo 75: aceita a porta como parâmetro — `janela.py` passa uma porta
     livre encontrada no momento de abrir."""
     import uvicorn
+    _instalar_filtro_asyncio()
     print(f"Clipador em http://127.0.0.1:{porta} — feche esta janela para parar.")
     uvicorn.run(app, host="127.0.0.1", port=porta)
 

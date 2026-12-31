@@ -699,6 +699,87 @@ function aoDigitarAtalho(evento) {
 
 /* ---------- carregamento ---------- */
 
+/* Passo 83: prepara o vídeo antes de carregar o `<video>` — quando o codec
+   não é H.264/AAC em MP4 o servidor gera o `proxy.mp4` em segundo plano e
+   a página mostra "Preparando o vídeo… X%"; quando fica pronto, carrega a
+   mídia. `intervaloPreparacao` é o temporizador da nova tentativa. */
+let intervaloPreparacao = null;
+
+function prepararVideoEditor() {
+  if (intervaloPreparacao) {
+    clearTimeout(intervaloPreparacao);
+    intervaloPreparacao = null;
+  }
+  fetch(baseApiEditor() + "/proxy")
+    .then(function (resposta) { return resposta.json(); })
+    .then(function (estado) {
+      if (!estado.necessario || estado.pronto) {
+        esconderAvisoVideo();
+        carregarMidia();
+        return;
+      }
+      mostrarAvisoVideo("Preparando o vídeo" +
+          (estado.progresso == null ? "…" :
+           "… " + Math.round(estado.progresso) + "%"));
+      intervaloPreparacao = setTimeout(prepararVideoEditor, 1000);
+    })
+    .catch(function () {
+      /* Servidor fora: tenta a mídia mesmo assim (o erro do `<video>`
+         aparece na tela pelo listener abaixo). */
+      carregarMidia();
+    });
+}
+
+/* Passo 83: carrega a mídia no `<video>` — só quando a URL muda, para não
+   recarregar o mesmo vídeo ao reabrir o editor. */
+function carregarMidia() {
+  const video = document.getElementById("video-editor");
+  if (!video) {
+    return;
+  }
+  const url = baseApiEditor() + "/midia";
+  if (video.getAttribute("src") !== url) {
+    video.setAttribute("src", url);
+    video.load();
+  }
+}
+
+/* Passo 83: mostra o aviso sobre o vídeo ("Preparando o vídeo… X%" ou o
+   erro do `<video>`). */
+function mostrarAvisoVideo(texto) {
+  const aviso = document.getElementById("aviso-video");
+  if (!aviso) {
+    return;
+  }
+  setTexto(aviso, texto);
+  aviso.hidden = false;
+}
+
+function esconderAvisoVideo() {
+  const aviso = document.getElementById("aviso-video");
+  if (aviso) {
+    aviso.hidden = true;
+  }
+}
+
+/* Passo 83: mensagem amigável para cada `MediaError` do `<video>`. */
+function mensagemErroVideo(video) {
+  const erro = video && video.error;
+  if (!erro) {
+    return "Não foi possível carregar o vídeo.";
+  }
+  if (erro.code === 1) {
+    return "A reprodução do vídeo foi abortada.";
+  }
+  if (erro.code === 2) {
+    return "Erro de rede ao carregar o vídeo.";
+  }
+  if (erro.code === 3) {
+    return "Não foi possível decodificar o vídeo.";
+  }
+  return "Formato de vídeo não suportado pelo navegador.";
+}
+
 /* Passo 81: carrega cortes e transcrição do vídeo e monta a tela. */
 function carregarEditor(dadosVideo) {
   editorVideo = dadosVideo;
@@ -706,10 +787,7 @@ function carregarEditor(dadosVideo) {
   if (titulo) {
     setTexto(titulo, (dadosVideo && dadosVideo.nome) || "");
   }
-  const video = document.getElementById("video-editor");
-  if (video) {
-    video.src = baseApiEditor() + "/midia";
-  }
+  prepararVideoEditor();
   pilhaDesfazer.length = 0;
   falaEmEdicao = -1;
   Promise.all([
@@ -774,6 +852,10 @@ document.addEventListener("DOMContentLoaded", function () {
     video.addEventListener("timeupdate", function () {
       atualizarFalas();
       pararNoFimDoClipe();
+    });
+    // Passo 83: erro do `<video>` aparece na tela, não só no console.
+    video.addEventListener("error", function () {
+      mostrarAvisoVideo(mensagemErroVideo(video));
     });
   }
   document.addEventListener("keydown", aoDigitarAtalho);

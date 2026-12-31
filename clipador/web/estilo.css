@@ -257,6 +257,7 @@ select.campo-arquivo {
 }
 
 .area-video {
+  position: relative; /* Passo 83: ancoragem do aviso sobre o vídeo. */
   flex: 1 1 auto;
   min-height: 320px; /* Passo 81: mínimo de 320px em 1280x800 */
   display: flex;
@@ -491,4 +492,24 @@ select.campo-arquivo {
 
 .lt-alca-dir {
   right: 0;
+}
+
+/* --- Passo 83: aviso sobre o vídeo ("Preparando o vídeo… X%" e erros) --- */
+
+.aviso-video {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--texto);
+  font-size: 18px;
+  text-align: center;
+  user-select: none;
+}
+
+.aviso-video[hidden] {
+  display: none;
 }
