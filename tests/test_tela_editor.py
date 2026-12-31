@@ -86,3 +86,23 @@ def test_editor_prepara_o_video_com_aviso_na_tela():
     # O aviso é um flex: precisa da trava de [hidden] (regra do projeto).
     css = _ler(PASTA_WEB / "estilo.css")
     assert ".aviso-video[hidden]" in css
+
+
+def test_editor_concluir_exporta_com_status_e_abrir_pasta():
+    # Passo 84: "Concluir" dispara o exportar, mostra o progresso "N de M"
+    # e os erros por clipe em #exportar-status, e revela "Abrir pasta" no
+    # final.
+    html = _ler(PASTA_WEB / "index.html")
+    assert 'id="exportar-status"' in html
+    assert 'id="btn-abrir-pasta"' in html
+    js = _ler(PASTA_WEB / "editor.js")
+    assert '"/exportar"' in js
+    assert '"/abrir-pasta"' in js
+    assert '"btn-concluir"' in js
+    # Item 1: aviso dos clipes sem decisão, com o texto do passo.
+    assert "clipes sem decisão não serão exportados. Continuar?" in js
+    # Item 4: progresso no formato "N de M" (ex.: "3 de 12").
+    assert '" de "' in js
+    # O status é um container que pode ser escondido: trava de [hidden].
+    css = _ler(PASTA_WEB / "estilo.css")
+    assert ".exportar-status[hidden]" in css

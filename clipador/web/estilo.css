@@ -513,3 +513,26 @@ select.campo-arquivo {
 .aviso-video[hidden] {
   display: none;
 }
+
+/* --- Passo 84: status do exportar ("3 de 12", erros por clipe) --- */
+
+.exportar-status {
+  color: var(--texto);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.exportar-status[hidden] {
+  display: none;
+}
+
+.exportar-erro {
+  color: #ff6b6b; /* um erro por clipe, em vermelho */
+}
+
+/* Passo 84: "Concluir" desligado enquanto a exportação roda. */
+.botao:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

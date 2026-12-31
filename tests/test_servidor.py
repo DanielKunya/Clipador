@@ -21,7 +21,7 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
-from clipador import cortar, legendas, servidor  # noqa: E402
+from clipador import compilar, cortar, legendas, servidor  # noqa: E402
 from clipador import util  # noqa: E402
 from clipador.util import ler_json, salvar_json  # noqa: E402
 
@@ -740,6 +740,10 @@ def exportacoes(monkeypatch):
 
     monkeypatch.setattr(cortar, "cortar_um", falso_cortar_um)
     monkeypatch.setattr(legendas, "gerar_uma", falso_gerar_uma)
+    # Passo 84: o compilado precisa de FFmpeg de verdade — aqui só registra
+    # a chamada (os testes do servidor rodam sem FFmpeg).
+    monkeypatch.setattr(compilar, "juntar_verticais",
+                        lambda prontos: prontos / "compilado.mp4")
     return servidor._EXPORTACOES
 
 
@@ -840,6 +844,9 @@ def test_exportar_registra_erro_por_clipe_sem_parar(cliente, monkeypatch,
 
     monkeypatch.setattr(legendas, "gerar_uma", gerar_com_falha)
     monkeypatch.setattr(cortar, "cortar_um", falso_cortar_um)
+    # Passo 84: sem FFmpeg nos testes — o compilado não roda de verdade.
+    monkeypatch.setattr(compilar, "juntar_verticais",
+                        lambda prontos: prontos / "compilado.mp4")
     cliente.post("/api/videos/teste.mp4/exportar")
     corpo = _esperar_exportacao(cliente)
     assert corpo["total"] == 2

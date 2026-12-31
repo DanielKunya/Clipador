@@ -1,4 +1,4 @@
-"""Passos 12, 19 e 27: junta os cortes aprovados em compilado.mp4."""
+"""Passos 12, 19, 27 e 84: junta os cortes aprovados em compilado.mp4."""
 
 import subprocess
 from pathlib import Path
@@ -75,6 +75,66 @@ def executar(video: Path, pasta: Path) -> None:
         raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
     tmp.replace(compilado)
     print(f"Compilado: {compilado}")
+
+
+def juntar_verticais(prontos: Path) -> Path:
+    """Passo 84: junta os verticais 1080x1920 já prontos em
+    `saida/<nome>/prontos/` (corte_NNN.mp4) num `compilado.mp4` — com o
+    mesmo cuidado de áudio do Passo 47: cada parte vira .mkv com PCM
+    (48 kHz, 2 canais) e o áudio vira AAC uma única vez na junção final.
+    O vídeo não é recodificado: todos os verticais vêm do MESMO vídeo de
+    origem com o MESMO `legendas.FILTRO_VERTICAL`, então os parâmetros já
+    são iguais. Levanta ValueError quando não há nenhum clipe pronto."""
+    partes = [parte for parte in sorted(prontos.glob("corte_*.mp4"))
+              if parte.stem.split("_")[-1].isdigit()]
+    if not partes:
+        raise ValueError("nenhum clipe pronto para compilar.")
+
+    pasta_unificados = prontos / "unificados"
+    pasta_unificados.mkdir(parents=True, exist_ok=True)
+
+    # 1. Cada parte vira .mkv com o áudio em PCM — juntar partes em AAC com
+    # `-c copy` acumularia um pequeno atraso a cada corte (Passo 47).
+    nomes = []
+    for parte in partes:
+        numero = int(parte.stem.split("_")[-1])
+        destino = pasta_unificados / f"parte_{numero:03d}.mkv"
+        # Passo 27: renderiza em .tmp.mkv; só troca para o nome final quando
+        # o FFmpeg terminar sem erro e o arquivo tiver mais de 0 bytes.
+        tmp = destino.with_name(destino.stem + ".tmp" + destino.suffix)
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", str(parte),
+                "-c:v", "copy",
+                "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+                str(tmp),
+            ],
+            check=True,
+        )
+        if tmp.stat().st_size == 0:
+            raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+        tmp.replace(destino)
+        nomes.append(destino.name)
+
+    # 2. Junção: vídeo sem recodificar; áudio PCM vira AAC uma única vez.
+    lista = pasta_unificados / "lista.txt"
+    with open(lista, "w", encoding="utf-8") as arq:
+        for nome in nomes:
+            arq.write(f"file '{nome}'\n")
+
+    compilado = prontos / "compilado.mp4"
+    # Passo 27: igual acima — .tmp.mp4 até o FFmpeg terminar sem erro.
+    tmp = compilado.with_name(compilado.stem + ".tmp" + compilado.suffix)
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lista),
+         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(tmp)],
+        check=True,
+    )
+    if tmp.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg terminou sem erro, mas {tmp.name} está vazio.")
+    tmp.replace(compilado)
+    print(f"Compilado: {compilado}")
+    return compilado
 
 
 if __name__ == "__main__":

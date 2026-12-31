@@ -697,6 +697,162 @@ function aoDigitarAtalho(evento) {
   }
 }
 
+/* ---------- Passo 84: Concluir (exportar aprovados) ---------- */
+
+/* Temporizador da sondagem do exportar; `exportarRodando` trava o botão
+   "Concluir" enquanto a exportação roda. */
+let intervaloExportacao = null;
+let exportarRodando = false;
+
+/* Passo 84 item 1: conta aprovados e pendentes da lista atual. */
+function contarDecisoes() {
+  let aprovados = 0;
+  let pendentes = 0;
+  for (const corte of cortesEditor) {
+    const status = corte.status || "pendente";
+    if (status === "aprovado") {
+      aprovados += 1;
+    } else if (status === "pendente") {
+      pendentes += 1;
+    }
+  }
+  return { aprovados: aprovados, pendentes: pendentes };
+}
+
+/* Passo 84: desliga o botão "Concluir" enquanto exporta. */
+function atualizarBotaoConcluir() {
+  const botao = document.getElementById("btn-concluir");
+  if (botao) {
+    botao.disabled = exportarRodando;
+  }
+}
+
+/* Passo 84 item 4: área de status — "3 de 12" + um erro por clipe, tudo
+   via textContent (regra do projeto). */
+function mostrarStatusExportar(texto, erros) {
+  const status = document.getElementById("exportar-status");
+  if (!status) {
+    return;
+  }
+  status.textContent = "";
+  const linha = document.createElement("div");
+  setTexto(linha, texto);
+  status.appendChild(linha);
+  for (const erro of (erros || [])) {
+    const item = document.createElement("div");
+    item.className = "exportar-erro";
+    setTexto(item, erro);
+    status.appendChild(item);
+  }
+  status.hidden = false;
+}
+
+/* Passo 84 item 1: o "Concluir" pergunta quando há clipes sem decisão,
+   avisa quando não há nenhum aprovado e senão dispara o exportar. */
+function concluirExportacao() {
+  if (exportarRodando) {
+    return;
+  }
+  const decisoes = contarDecisoes();
+  if (decisoes.pendentes > 0 &&
+      !window.confirm(decisoes.pendentes +
+          " clipes sem decisão não serão exportados. Continuar?")) {
+    return;
+  }
+  if (decisoes.aprovados === 0) {
+    mostrarStatusExportar("Nenhum clipe aprovado para exportar.", []);
+    return;
+  }
+  const botaoPasta = document.getElementById("btn-abrir-pasta");
+  if (botaoPasta) {
+    botaoPasta.hidden = true;
+  }
+  fetch(baseApiEditor() + "/exportar", { method: "POST" })
+    .then(function (resposta) {
+      if (!resposta.ok) {
+        return resposta.json().then(function (corpo) {
+          throw new Error(corpo.detail || ("HTTP " + resposta.status));
+        });
+      }
+      exportarRodando = true;
+      atualizarBotaoConcluir();
+      mostrarStatusExportar("Preparando…", []);
+      consultarExportacao();
+    })
+    .catch(function (erro) {
+      mostrarStatusExportar("Não foi possível começar a exportação: " +
+          erro.message, []);
+    });
+}
+
+/* Passo 84 item 4: sonda o estado do exportar (~1 s) — mostra "3 de 12"
+   e os erros por clipe; quando termina, libera o botão e mostra
+   "Abrir pasta". */
+function consultarExportacao() {
+  if (intervaloExportacao) {
+    clearTimeout(intervaloExportacao);
+    intervaloExportacao = null;
+  }
+  fetch(baseApiEditor() + "/exportar")
+    .then(function (resposta) { return resposta.json(); })
+    .then(function (estado) {
+      const erros = Array.isArray(estado.erros) ? estado.erros : [];
+      if (estado.rodando) {
+        mostrarStatusExportar(estado.feitos + " de " + estado.total, erros);
+        intervaloExportacao = setTimeout(consultarExportacao, 1000);
+        return;
+      }
+      exportarRodando = false;
+      atualizarBotaoConcluir();
+      mostrarStatusExportar(
+          estado.feitos + " de " + estado.total + " clipes exportados.",
+          erros);
+      const botaoPasta = document.getElementById("btn-abrir-pasta");
+      if (botaoPasta) {
+        botaoPasta.hidden = false;
+      }
+    })
+    .catch(function () {
+      /* Servidor fora: tenta de novo em 2 s. */
+      intervaloExportacao = setTimeout(consultarExportacao, 2000);
+    });
+}
+
+/* Passo 84: ao abrir o editor, retoma o progresso se a exportação já
+   estiver rodando (ou mostra o resultado da última). */
+function restaurarExportacao() {
+  fetch(baseApiEditor() + "/exportar")
+    .then(function (resposta) { return resposta.json(); })
+    .then(function (estado) {
+      const erros = Array.isArray(estado.erros) ? estado.erros : [];
+      const botaoPasta = document.getElementById("btn-abrir-pasta");
+      if (estado.rodando) {
+        exportarRodando = true;
+        atualizarBotaoConcluir();
+        if (botaoPasta) {
+          botaoPasta.hidden = true;
+        }
+        mostrarStatusExportar(estado.feitos + " de " + estado.total, erros);
+        consultarExportacao();
+      } else if (estado.total > 0) {
+        if (botaoPasta) {
+          botaoPasta.hidden = false;
+        }
+        mostrarStatusExportar(
+            estado.feitos + " de " + estado.total + " clipes exportados.",
+            erros);
+      }
+    })
+    .catch(function () { /* sem servidor: nenhum status a mostrar. */ });
+}
+
+/* Passo 84 item 4: "Abrir pasta" abre `saida/<nome>/prontos/` no
+   explorador de arquivos. */
+function abrirPastaProntos() {
+  fetch(baseApiEditor() + "/abrir-pasta", { method: "POST" })
+    .catch(function () { /* o explorador falhou: nada mais a fazer. */ });
+}
+
 /* ---------- carregamento ---------- */
 
 /* Passo 83: prepara o vídeo antes de carregar o `<video>` — quando o codec
@@ -788,6 +944,7 @@ function carregarEditor(dadosVideo) {
     setTexto(titulo, (dadosVideo && dadosVideo.nome) || "");
   }
   prepararVideoEditor();
+  restaurarExportacao();
   pilhaDesfazer.length = 0;
   falaEmEdicao = -1;
   Promise.all([
@@ -837,6 +994,15 @@ document.addEventListener("DOMContentLoaded", function () {
     btnDesaprovar.addEventListener("click", function () {
       decidirCorte("descartado");
     });
+  }
+  // Passo 84: "Concluir" exporta os aprovados; "Abrir pasta" abre prontos/.
+  const btnConcluir = document.getElementById("btn-concluir");
+  if (btnConcluir) {
+    btnConcluir.addEventListener("click", concluirExportacao);
+  }
+  const btnAbrirPasta = document.getElementById("btn-abrir-pasta");
+  if (btnAbrirPasta) {
+    btnAbrirPasta.addEventListener("click", abrirPastaProntos);
   }
   // Passo 81 item 5: título, descrição e tags salvam ao sair do campo.
   for (const id of ["campo-titulo", "campo-descricao", "campo-tags"]) {

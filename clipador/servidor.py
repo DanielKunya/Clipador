@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from clipador import audio, cortar, legendas, notas
+from clipador import audio, compilar, cortar, legendas, notas
 # Passo 75: regras compartilhadas com a revisão Gradio (`revisar.py`) — ficam
 # num módulo próprio para sobreviver quando `revisar.py` for apagado.
 from clipador.regras import (mudou_tempos as _mudou_tempos,
@@ -362,6 +362,16 @@ def _executar_exportacao(nome: str, video: Path, pasta: Path) -> None:
             salvar_json(pasta / "cortes.json", cortes)
     except OSError:
         pass
+
+    # Passo 84: se sobrou ao menos um vertical pronto, junta tudo em
+    # `prontos/compilado.mp4` (mesmo cuidado de áudio do Passo 47). Erro do
+    # compilado vai para `erros` sem atrapalhar os clipes que já saíram.
+    if list(prontos.glob("corte_*.mp4")):
+        try:
+            compilar.juntar_verticais(prontos)
+        except Exception as erro:
+            estado["erros"].append(f"Compilado: {erro}")
+
     estado["rodando"] = False
 
 
